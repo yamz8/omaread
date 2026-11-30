@@ -262,6 +262,8 @@ public:
     static QStringList columnWidths() { return {"narrow", "medium", "wide"}; }
 
     Q_INVOKABLE void openUrl(const QUrl &url);
+    // The same file, including when one path is a symlink to the other.
+    static bool sameFile(const QString &a, const QString &b);
     Q_INVOKABLE void openFile(const QString &path, const QString &password = {});
     Q_INVOKABLE void openRecent(int index);
     // Forgets a book by its path, as the library lists it.
@@ -397,7 +399,7 @@ signals:
     void settingsChanged();
 
 private:
-    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Picker };
+    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Picker, State };
     struct Entry {
         QString path, title, author, kind;
         int section = 0, sections = 0;
@@ -418,6 +420,9 @@ private:
         qint64 added = 0;
         // Forgotten, though its file stays in a watched folder.
         bool hidden = false;
+        // The reader unmarked a finished book while still at its end. Stay
+        // unmarked until they leave the end and come back.
+        bool holdUnfinished = false;
     };
     struct Loaded {
         std::shared_ptr<Book> book;
@@ -435,6 +440,8 @@ private:
     void readState();
 
     QString m_stateFile;
+    // A library that did not parse is left on disk. Saving would replace it.
+    bool m_stateBroken = false;
     FilePicker *m_picker = nullptr;
     QList<Entry> m_library;
     std::shared_ptr<OpenBook> m_open = std::make_shared<OpenBook>();
