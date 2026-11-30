@@ -2311,6 +2311,147 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void booksKeepWordsEntitiesAndAuxiliaryFiles() {
+        QTemporaryDir dir;
+        const QByteArray container = "<?xml version=\"1.0\"?><container version=\"1.0\" "
+            "xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles>"
+            "<rootfile full-path=\"content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
+        const QByteArray opf = "<?xml version=\"1.0\"?>"
+            "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">"
+            "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
+            "<dc:title>Espa&ntilde;a</dc:title><dc:creator>Jos&eacute; &Aacute;lvarez</dc:creator></metadata>"
+            "<manifest>"
+            "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"
+            "<item id=\"cover\" href=\"cover.xhtml\" media-type=\"application/xhtml+xml\"/>"
+            "<item id=\"ch\" href=\"text\\chapter.xhtml\" media-type=\"application/xhtml+xml\"/>"
+            "<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>"
+            "</manifest><spine>"
+            "<itemref idref=\"cover\" linear=\"no\"/>"
+            "<itemref idref=\"nav\" linear=\"no\"/>"
+            "<itemref idref=\"ch\"/>"
+            "</spine></package>";
+        const QByteArray chapter = "<?xml version=\"1.0\"?>"
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head>"
+            "<link rel=\"stylesheet\" href=\"style.css\"/></head><body>"
+            "<section epub:type=\"chapter\"><p>El ni&ntilde;o est&aacute; en Espa&ntilde;a. &Eacute;l dijo hola.</p>"
+            "<p>AT&amp;T called.</p>"
+            "<aside id=\"n1\" epub:type=\"footnote\"><p>The hidden note.</p></aside>"
+            "<p id=\"Note\">Upper</p><p id=\"note\">lower</p>"
+            "</section></body></html>";
+        const QByteArray css = "aside { display: none }\n"
+                               "@media screen { p { font-style: italic } }\n"
+                               "body { text-indent: 1.5em }\n";
+        const QString path = dir.filePath("book.epub");
+        QVERIFY(writeZip(path, {{"mimetype", "application/epub+zip"},
+                                {"META-INF/container.xml", container},
+                                {"content.opf", opf},
+                                {"text/chapter.xhtml", chapter},
+                                {"text/style.css", css},
+                                {"cover.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>COVER</p></body></html>"},
+                                {"nav.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>NAV</p></body></html>"}}));
+        Book::Error error;
+        const auto book = Book::load(path, 1, &error);
+        QVERIFY(book);
+        QCOMPARE(book->title, QString("España"));
+        QCOMPARE(book->author, QString("José Álvarez"));
+        QCOMPARE(book->sectionCount(), 1);
+        const QString words = book->plainText(0);
+        QVERIFY2(words.contains("niño"), qPrintable(words));
+        QVERIFY(words.contains("está"));
+        QVERIFY(words.contains("Él"));
+        QVERIFY(!words.contains("COVER"));
+        QVERIFY(!words.contains("NAV"));
+        // AT&T is one name, not the letters of the entity.
+        QVERIFY(words.contains("AT&T"));
+        QVERIFY(!words.contains("amp"));
+        QVERIFY(book->words.value(0) > 0);
+        QVERIFY(book->notes.value("0#n1").contains("The hidden note."));
+        // Ids differ by case.
+        QVERIFY(book->fragmentOffset(0, "Note") != book->fragmentOffset(0, "note"));
+        QVERIFY(book->sections[0].contains("font-style: italic"));
+        QVERIFY(book->sections[0].contains("text-indent:"));
+    }
+
+    void aBrokenSelectorDoesNotAbort() {
+        const auto sheet = Styling::Sheet::parse("p, > { text-indent: 1em; font-style: italic }\n");
+        const QByteArray xhtml = "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Hi</p></body></html>";
+        const QString html = Styling::apply(xhtml, {&sheet});
+        QVERIFY(html.contains("Hi"));
+        QVERIFY(html.contains("font-style: italic"));
+    }
+
+    void centeredImagesKeepTheirMargin() {
+        const QString html = "<div style=\"text-align: center; margin-left: centered; margin-top: 1qe\">"
+                             "<img src=\"image://omaread/res/1/aa\" width=\"100\" height=\"80\" />"
+                             "</div>";
+        const QString fitted = Book::fitImages(html, 400);
+        QVERIFY2(fitted.contains("margin-left: 150px"), qPrintable(fitted));
+        QVERIFY(fitted.contains("margin-top: 1qe"));
+    }
+
+    void markdownFencesDoNotStealHeadings() {
+        QTemporaryDir dir;
+        const QString path = writeText(dir.filePath("fence.md"),
+                                       "# Real title\n\n~~~\n```\n## Not a heading\n```\nstill inside\n~~~\n\n## Real chapter\nBody.\n");
+        Book::Error error;
+        const auto book = Book::load(path, 1, &error);
+        QVERIFY(book);
+        QCOMPARE(book->sectionCount(), 2);
+        QCOMPARE(book->toc.size(), 2);
+        QCOMPARE(book->toc[1].title, QString("Real chapter"));
+        QVERIFY(book->sections[0].contains("## Not a heading"));
+    }
+
+    void pdfSearchDoesNotMatchInsideAWord() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("words.pdf");
+        QPdfWriter writer(path);
+        writer.setPageSize(QPageSize(QPageSize::A5));
+        QPainter painter(&writer);
+        painter.setFont(QFont("sans", 24));
+        painter.drawText(QRect(0, 0, writer.width(), writer.height() / 2), Qt::AlignCenter, "The waxed axe and the lamps");
+        painter.end();
+        Book::Error error;
+        const auto book = Book::load(path, 1, &error);
+        QVERIFY(book);
+        QCOMPARE(book->search("axe").size(), 1);
+        QCOMPARE(book->search("lamp").size(), 1);
+    }
+
+    void ncxKeepsTheContentsAfterAChildElement() {
+        QTemporaryDir dir;
+        const QByteArray container = "<?xml version=\"1.0\"?><container version=\"1.0\" "
+            "xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles>"
+            "<rootfile full-path=\"content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
+        const QByteArray opf = "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\">"
+            "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Ncx</dc:title></metadata>"
+            "<manifest><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>"
+            "<item id=\"a\" href=\"a.xhtml\" media-type=\"application/xhtml+xml\"/>"
+            "<item id=\"b\" href=\"b.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+            "<spine toc=\"ncx\"><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>";
+        const QByteArray ncx = "<?xml version=\"1.0\"?><ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><navMap>"
+            "<navPoint id=\"a\"><navLabel><text><span>Chapter 1</span></text></navLabel><content src=\"a.xhtml\"/></navPoint>"
+            "<navPoint id=\"b\"><navLabel><text>See %1</text></navLabel><content src=\"b.xhtml\"/></navPoint>"
+            "</navMap></ncx>";
+        const QString path = dir.filePath("ncx.epub");
+        QVERIFY(writeZip(path, {{"mimetype", "application/epub+zip"},
+                                {"META-INF/container.xml", container},
+                                {"content.opf", opf},
+                                {"toc.ncx", ncx},
+                                {"a.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>One.</p></body></html>"},
+                                {"b.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Two.</p></body></html>"}}));
+        Book::Error error;
+        const auto book = Book::load(path, 1, &error);
+        QVERIFY(book);
+        QCOMPARE(book->toc.size(), 2);
+        QCOMPARE(book->toc[0].title, QString("Chapter 1"));
+        QCOMPARE(book->toc[1].title, QString("See %1"));
+        const Run run = omaread({"info", path});
+        QCOMPARE(run.code, 0);
+        QVERIFY2(run.out.contains("See %1  (2)"), run.out.constData());
+        QVERIFY(!run.out.contains("(%3)"));
+    }
 };
 
 QTEST_MAIN(OmareadTests)

@@ -60,25 +60,36 @@ bool readArchive(const QString &path, QList<Entry> *entries, Book::Error *error)
         if (archive_entry_filetype(entry) != AE_IFREG)
             continue;
         const la_int64_t size = archive_entry_size(entry);
-        if (size > maxEntrySize || (total += size) > maxArchiveSize) {
+        // The header size is a hint. A data descriptor, or a header that lies,
+        // can claim 0 while the body is huge, so the cap is on bytes kept.
+        if (size > maxEntrySize || (size > 0 && total + size > maxArchiveSize)) {
             status = ARCHIVE_FATAL;
             break;
         }
         const char *utf8 = archive_entry_pathname_utf8(entry);
         Entry file{utf8 ? QString::fromUtf8(utf8) : QString::fromLocal8Bit(archive_entry_pathname(entry)), {}};
+        // Windows-made archives separate folders with backslashes. Every later
+        // lookup uses '/'.
+        file.name.replace('\\', '/');
+        while (file.name.startsWith('/'))
+            file.name.remove(0, 1);
         if (size > 0)
-            file.data.reserve(size);
+            file.data.reserve(int(std::min<la_int64_t>(size, maxEntrySize)));
         char buffer[1 << 16];
         la_ssize_t read = 0;
+        bool tooBig = false;
         while ((read = archive_read_data(a, buffer, sizeof buffer)) > 0) {
-            if (file.data.size() + read > maxEntrySize)
+            if (file.data.size() + read > maxEntrySize || total + file.data.size() + read > maxArchiveSize) {
+                tooBig = true;
                 break;
+            }
             file.data.append(buffer, read);
         }
-        if (read < 0) {
+        if (read < 0 || tooBig) {
             status = ARCHIVE_FATAL;
             break;
         }
+        total += file.data.size();
         entries->append(std::move(file));
     }
     archive_read_free(a);
@@ -94,14 +105,7 @@ bool readArchive(const QString &path, QList<Entry> *entries, Book::Error *error)
 // number first. An unknown one becomes a space rather than ending the parse.
 QByteArray xmlEntities(QByteArray xml) {
     static const QHash<QByteArray, QByteArray> named = {
-        {"nbsp", "&#160;"},   {"mdash", "&#8212;"}, {"ndash", "&#8211;"}, {"hellip", "&#8230;"},
-        {"lsquo", "&#8216;"}, {"rsquo", "&#8217;"}, {"ldquo", "&#8220;"}, {"rdquo", "&#8221;"},
-        {"laquo", "&#171;"},  {"raquo", "&#187;"},  {"copy", "&#169;"},   {"reg", "&#174;"},
-        {"trade", "&#8482;"}, {"shy", "&#173;"},    {"middot", "&#183;"}, {"bull", "&#8226;"},
-        {"eacute", "&#233;"}, {"egrave", "&#232;"}, {"agrave", "&#224;"}, {"ccedil", "&#231;"},
-        {"ouml", "&#246;"},   {"uuml", "&#252;"},   {"auml", "&#228;"},   {"szlig", "&#223;"},
-        {"aring", "&#229;"},  {"oslash", "&#248;"}, {"aelig", "&#230;"},  {"thinsp", "&#8201;"},
-        {"ensp", "&#8194;"},  {"emsp", "&#8195;"},  {"zwnj", "&#8204;"},  {"zwj", "&#8205;"},
+#include "htmlentities.inc"
     };
     static const QByteArrayList builtin = {"amp", "lt", "gt", "quot", "apos"};
     QByteArray out;
@@ -115,7 +119,8 @@ QByteArray xmlEntities(QByteArray xml) {
         }
         out.append(xml.mid(i, amp - i));
         qsizetype end = amp + 1;
-        while (end < xml.size() && end - amp < 12 && std::isalnum(static_cast<unsigned char>(xml[end])))
+        // The longest HTML5 name is 31 characters.
+        while (end < xml.size() && end - amp <= 32 && std::isalnum(static_cast<unsigned char>(xml[end])))
             ++end;
         const QByteArray name = xml.mid(amp + 1, end - amp - 1);
         if (end < xml.size() && xml[end] == ';' && !name.isEmpty() && !builtin.contains(name)) {
@@ -131,7 +136,9 @@ QByteArray xmlEntities(QByteArray xml) {
 
 // A path inside the archive, from an href relative to the file at from.
 QString resolve(const QString &from, const QString &href) {
-    const QUrl url(href);
+    QString cleaned = href;
+    cleaned.replace('\\', '/');
+    const QUrl url(cleaned);
     if (!url.scheme().isEmpty())
         return {};
     const QString path = url.path(QUrl::FullyDecoded);
@@ -284,18 +291,23 @@ std::shared_ptr<Book> Book::load(const QString &path, int id, Error *error, cons
     if (!book->paged()) {
         // Words are runs of letters and digits, outside the markup's tags,
         // counted a chapter to a core.
-        const bool markup = book->kind == Kind::Epub;
-        book->words = QtConcurrent::blockingMapped(book->sections, [markup](const QString &section) {
+        const auto kind = book->kind;
+        book->words = QtConcurrent::blockingMapped(book->sections, [kind](const QString &section) {
+            // Count the words the reader sees, not the markup. "&" is one
+            // ampersand, and a drop cap's <span> does not split a word.
+            QString text = section;
+            if (kind == Kind::Epub || kind == Kind::Markdown) {
+                QTextDocument document;
+                if (kind == Kind::Markdown)
+                    document.setMarkdown(section);
+                else
+                    document.setHtml(section);
+                text = document.toPlainText();
+            }
             int count = 0;
-            bool inTag = false, inWord = false;
-            for (const QChar c : section) {
-                if (markup && c == '<') {
-                    inTag = true;
-                    inWord = false;
-                } else if (inTag) {
-                    if (c == '>')
-                        inTag = false;
-                } else if (c.isLetterOrNumber()) {
+            bool inWord = false;
+            for (const QChar c : text) {
+                if (c.isLetterOrNumber()) {
                     if (!inWord)
                         ++count;
                     inWord = true;
@@ -618,7 +630,7 @@ bool Book::loadPdf(Error *error, const QString &password) {
     for (int index = 0; index < document->numPages(); ++index) {
         const std::unique_ptr<Poppler::Page> page = document->page(index);
         const QSizeF size = page ? page->pageSizeF() : QSizeF();
-        aspects << (size.height() > 0 ? size.width() / size.height() : 1.0 / 1.4142);
+        aspects << (size.width() > 0 && size.height() > 0 ? size.width() / size.height() : 1.0 / 1.4142);
     }
 
     std::function<void(const QVector<Poppler::OutlineItem> &, int)> walk = [&](const QVector<Poppler::OutlineItem> &items,
@@ -681,6 +693,10 @@ bool Book::loadEpub(Error *error) {
             ncxId = attributes.value("toc").toString();
             rightToLeft = attributes.value("page-progression-direction") == u"rtl";
         } else if (name == u"itemref") {
+            // linear="no" is a cover, the nav document, or other auxiliary
+            // content. It is not a chapter the reader turns through.
+            if (attributes.value("linear").compare(u"no", Qt::CaseInsensitive) == 0)
+                continue;
             const Item item = manifest.value(attributes.value("idref").toString());
             if (!item.path.isEmpty() && files.contains(item.path))
                 spine << item.path;
@@ -814,16 +830,29 @@ bool Book::loadEpub(Error *error) {
         // Title pages, the imprint, the contents and the notes are there to
         // look at or look up, not to read through, as EPUB 3 marks them.
         {
-            static const QRegularExpression marked("<(?:body|section)\\b[^>]*\\bepub:type\\s*=\\s*\"([^\"]*)\"");
+            // A nested endnotes section must not drop the chapter around it.
+            // The file is auxiliary only when an aside type appears before any
+            // chapter type, as a title page or a notes file is marked.
+            static const QRegularExpression marked(
+                "<(?:body|section)\\b[^>]*\\bepub:type\\s*=\\s*([\"'])([^\"']*)\\1",
+                QRegularExpression::CaseInsensitiveOption);
             static const QStringList aside = {"titlepage", "halftitlepage", "imprint", "copyright-page", "colophon",
                                               "uncopyright", "toc", "landmarks", "loi", "lot", "endnotes", "footnotes",
                                               "rearnotes", "cover", "index"};
+            static const QStringList prose = {"chapter", "bodymatter", "part", "volume", "division", "subchapter"};
             bool read = true;
-            int checked = 0;
-            for (auto it = marked.globalMatch(QString::fromUtf8(xhtml)); it.hasNext() && checked < 2; ++checked)
-                for (const QString &kind : it.next().captured(1).split(' ', Qt::SkipEmptyParts))
-                    if (aside.contains(kind))
-                        read = false;
+            bool sawProse = false;
+            for (auto it = marked.globalMatch(QString::fromUtf8(xhtml)); it.hasNext();) {
+                const QStringList kinds = it.next().captured(2).split(' ', Qt::SkipEmptyParts);
+                const bool proseKind = std::any_of(kinds.cbegin(), kinds.cend(), [&](const QString &k) { return prose.contains(k); });
+                const bool asideKind = std::any_of(kinds.cbegin(), kinds.cend(), [&](const QString &k) { return aside.contains(k); });
+                if (proseKind) {
+                    sawProse = true;
+                    read = true;
+                } else if (asideKind && !sawProse) {
+                    read = false;
+                }
+            }
             result.read = read;
         }
         QHash<QString, QString> chapterNotes;
@@ -943,11 +972,12 @@ bool Book::loadEpub(Error *error) {
                 if (ncx.name() == u"navPoint")
                     ++depth;
                 else if (ncx.name() == u"text" && depth >= 0)
-                    label = ncx.readElementText().simplified();
+                    label = ncx.readElementText(QXmlStreamReader::IncludeChildElements).simplified();
                 else if (ncx.name() == u"content" && depth >= 0)
                     addEntry(ncxPath, label, ncx.attributes().value("src").toString(), depth);
             } else if (token == QXmlStreamReader::EndElement && ncx.name() == u"navPoint") {
                 --depth;
+                label.clear();
             }
         }
     }
@@ -1012,19 +1042,37 @@ bool Book::loadMarkdown(Error *error) {
         *error = Error::Unreadable;
         return false;
     }
+    if (file.size() > maxArchiveSize) {
+        *error = Error::Unreadable;
+        return false;
+    }
     const QString text = decodeText(file.readAll());
     static const QRegularExpression heading("^(#{1,2})[ \\t]+(.+?)[ \\t#]*$");
-    static const QRegularExpression fence("^\\s*(```|~~~)");
+    static const QRegularExpression fenceLine("^ {0,3}(`{3,}|~{3,})(.*)$");
     // A chapter starts at every first- and second-level heading outside code.
     // Headings with nothing under them yet, such as a book's `# Title` right
     // before its first `## Chapter`, stay with the chapter that follows rather
     // than making a page of their own with only a heading on it.
     QString current;
-    bool inFence = false, titled = false, hasBody = false;
+    QChar fenceChar;
+    int fenceLen = 0;
+    bool titled = false, hasBody = false;
     for (const QString &line : text.split('\n')) {
-        if (fence.match(line).hasMatch())
-            inFence = !inFence;
-        const auto match = inFence ? QRegularExpressionMatch() : heading.match(line);
+        // CommonMark: a fence closes only on the same marker, at least as long,
+        // so a ``` line inside a ~~~ sample is not a heading break.
+        if (const auto fence = fenceLine.match(line); fence.hasMatch()) {
+            const QString marker = fence.captured(1);
+            const QString rest = fence.captured(2);
+            if (fenceLen == 0) {
+                if (marker[0] != '`' || !rest.contains('`')) {
+                    fenceChar = marker[0];
+                    fenceLen = int(marker.size());
+                }
+            } else if (marker[0] == fenceChar && marker.size() >= fenceLen && rest.trimmed().isEmpty()) {
+                fenceLen = 0;
+            }
+        }
+        const auto match = fenceLen > 0 ? QRegularExpressionMatch() : heading.match(line);
         if (match.hasMatch()) {
             if (hasBody) {
                 sections << current;
@@ -1054,6 +1102,10 @@ bool Book::loadMarkdown(Error *error) {
 bool Book::loadText(Error *error) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
+        *error = Error::Unreadable;
+        return false;
+    }
+    if (file.size() > maxArchiveSize) {
         *error = Error::Unreadable;
         return false;
     }
@@ -1101,8 +1153,9 @@ int Book::fragmentOffset(int section, const QString &fragment) const {
     if (fragment.isEmpty() || paged() || section < 0 || section >= sections.size() || kind != Kind::Epub)
         return -1;
     const QString &html = sections[section];
-    const QRegularExpression target("<(\\w+)[^>]*\\b(id|name)\\s*=\\s*([\"'])" + QRegularExpression::escape(fragment) + "\\3",
-                                    QRegularExpression::CaseInsensitiveOption);
+    // The attribute name is case-insensitive; the id itself is not. "Note" and
+    // "note" are different places.
+    const QRegularExpression target("<(\\w+)[^>]*\\b(?i:id|name)\\s*=\\s*([\"'])" + QRegularExpression::escape(fragment) + "\\2");
     const auto match = target.match(html);
     if (!match.hasMatch())
         return -1;
@@ -1226,12 +1279,33 @@ QList<SearchHit> Book::search(const QString &words, const std::atomic_bool *canc
             if (!page)
                 continue;
             const QSizeF size = page->pageSizeF();
+            const auto words = page->textList();
             int occurrence = 0;
-            for (const QRectF &rect : page->search(needle, Poppler::Page::IgnoreCase | Poppler::Page::IgnoreDiacritics))
+            for (const QRectF &rect : page->search(needle, Poppler::Page::IgnoreCase | Poppler::Page::IgnoreDiacritics)) {
+                // The same rule as flowing text: a match begins a word, so
+                // "axe" does not find "waxed".
+                bool inside = false;
+                const QRectF start(rect.x(), rect.y(), std::max(1.0, rect.width() * 0.25), rect.height());
+                for (const auto &box : words) {
+                    if (!box->boundingBox().intersects(rect.adjusted(-1, -1, 1, 1)))
+                        continue;
+                    const QString word = box->text();
+                    for (int i = 0; i < word.size(); ++i) {
+                        if (!box->charBoundingBox(i).intersects(start))
+                            continue;
+                        if (i > 0 && word[i - 1].isLetterOrNumber())
+                            inside = true;
+                        break;
+                    }
+                    break;
+                }
+                if (inside)
+                    continue;
                 hits << SearchHit{index, occurrence++,
                                   QRectF(rect.x() / size.width(), rect.y() / size.height(), rect.width() / size.width(),
                                          rect.height() / size.height()),
                                   -1, {}, 0};
+            }
         }
         return hits;
     }
@@ -1288,7 +1362,10 @@ QImage Book::renderPage(int page, const QSize &requested, const QColor &backgrou
         const auto document = openPdf(path, m_password);
         const auto pdfPage = document ? document->page(page) : nullptr;
         if (pdfPage) {
-            const double dpi = 72.0 * size.width() / pdfPage->pageSizeF().width();
+            const double pageWidth = pdfPage->pageSizeF().width();
+            if (!(pageWidth > 0))
+                return image;
+            const double dpi = 72.0 * size.width() / pageWidth;
             image = pdfPage->renderToImage(dpi, dpi).convertToFormat(QImage::Format_RGB32);
         }
     } else if (page < m_pages.size()) {
@@ -1396,18 +1473,20 @@ QString Book::fitImages(const QString &html, int width) {
     }
     out += html.mid(last);
     // A centered block holding only an image (see Styling): the left margin
-    // that centers the image in the column.
-    static const QRegularExpression centered(
-        "margin-left: centered(\"[^>]*>\\s*<img src=\"[^\"]*\" width=\"(\\d+)\")");
+    // that centers the image in the column. The sentinel is not always the
+    // last declaration; a vertical margin is written after it.
+    static const QRegularExpression centered("margin-left:\\s*centered");
+    static const QRegularExpression imgWidth("width=\"(\\d+)\"");
     QString result;
     last = 0;
     for (auto it = centered.globalMatch(out); it.hasNext();) {
         const auto match = it.next();
-        const int margin = width > 0 ? std::max(0, (width - match.captured(2).toInt()) / 2) : 0;
-        result += out.mid(last, match.capturedStart() - last) + QString("margin-left: %1px").arg(margin)
-                  + match.captured(1);
+        const auto widthMatch = imgWidth.match(out, match.capturedEnd());
+        const int imageWidth = widthMatch.hasMatch() ? widthMatch.captured(1).toInt() : 0;
+        const int margin = width > 0 && imageWidth > 0 ? std::max(0, (width - imageWidth) / 2) : 0;
+        result += out.mid(last, match.capturedStart() - last) + QString("margin-left: %1px").arg(margin);
         last = match.capturedEnd();
     }
     result += out.mid(last);
-    return result.replace("margin-left: centered", "margin-left: 0px");
+    return result;
 }
