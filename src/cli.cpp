@@ -95,7 +95,7 @@ int info(const QStringList &arguments) {
     if (!book->toc.isEmpty()) {
         print(stdout, "\nContents:");
         for (const TocEntry &entry : book->toc)
-            print(stdout, QString("  %1%2  (%3)").arg(QString(entry.depth * 2, ' '), entry.title).arg(entry.section + 1));
+            print(stdout, QString(entry.depth * 2, ' ') + entry.title + "  (" + QString::number(entry.section + 1) + ")");
     }
     return 0;
 }

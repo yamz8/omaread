@@ -260,6 +260,10 @@ std::shared_ptr<Selector> parseSelector(const QString &text) {
         leftToRight << *compound;
         pending = ' ';
     }
+    // "> { margin: 0 }" and "p, > {}" have a combinator and no element.
+    // An empty parts list would crash when the rules are compiled.
+    if (leftToRight.isEmpty())
+        return nullptr;
     for (qsizetype i = leftToRight.size() - 1; i >= 0; --i)
         selector->parts << leftToRight[i];
     for (qsizetype i = joins.size() - 1; i >= 0; --i)
@@ -298,7 +302,7 @@ bool matchesCompound(const Compound &compound, const Node *node) {
         if ((pseudo == "first-child" && node->index != 0) || (pseudo == "last-child" && node->index != node->count - 1)
             || (pseudo == "only-child" && node->count != 1) || (pseudo == "first-of-type" && node->typeIndex != 0)
             || (pseudo == "last-of-type" && node->typeIndex != node->typeCount - 1)
-            || (pseudo == "root" && node->parent))
+            || (pseudo == "root" && node->tag != "html" && node->parent))
             return false;
     }
     for (const Compound &negation : compound.negations)
@@ -423,6 +427,7 @@ struct Computed {
     QString textAlign, textIndent;      // inherited, as CSS inherits them
     double indentEm = 0;
     bool hasIndent = false;
+    QString fontStyle, fontWeight;      // inherited too; Qt does not inherit them
 };
 
 const QStringList &blockTags() {
@@ -526,15 +531,43 @@ class Restyler {
 public:
     explicit Restyler(const Rules &rules) : m_rules(rules) {}
 
+    // Inherited fields from one element's cascade, for a parent the window
+    // does not itself draw (html, body) or for a note found in the source.
+    Computed carry(const Node *node, Computed parent) {
+        const QHash<QString, QString> declared = cascade(node);
+        if (const QString align = declared.value("text-align").toLower(); !align.isEmpty()) {
+            static const QHash<QString, QString> aligns = {{"left", "left"},  {"start", "left"},   {"right", "right"},
+                                                           {"end", "right"},  {"center", "center"}, {"justify", "justify"},
+                                                           {"-webkit-center", "center"}};
+            if (aligns.contains(align))
+                parent.textAlign = aligns.value(align);
+        }
+        if (declared.contains("text-indent")) {
+            if (const auto em = length(declared.value("text-indent")); em) {
+                parent.indentEm = std::clamp(*em, -6.0, 6.0);
+                parent.hasIndent = true;
+            }
+        }
+        if (const QString style = declared.value("font-style").toLower(); style == "italic" || style == "oblique" || style == "normal")
+            parent.fontStyle = style == "oblique" ? "italic" : style;
+        if (const QString weight = declared.value("font-weight").toLower(); !weight.isEmpty())
+            parent.fontWeight = weight;
+        return parent;
+    }
+
     QString render(const Node *body, QHash<QString, QString> *notes) {
-        Computed root;
+        // html and body are not drawn, but their styles inherit, and :root is html.
+        Computed inherited;
+        if (body->parent && body->parent->tag == "html")
+            inherited = carry(body->parent, inherited);
+        inherited = carry(body, inherited);
+        if (notes)
+            harvestNotes(body, inherited, notes);
         QString out;
         for (const auto &child : body->children)
-            if (auto styled = build(child.get(), root)) {
+            if (auto styled = build(child.get(), inherited)) {
                 moveMargins(styled.get());
                 write(styled.get(), &out);
-                if (notes)
-                    collectNotes(styled.get(), notes);
             }
         return out;
     }
@@ -630,7 +663,7 @@ private:
         bool blank() const { return !node && text.trimmed().isEmpty(); }
     };
 
-    std::unique_ptr<Styled> build(const Node *node, const Computed &parent) {
+    std::unique_ptr<Styled> build(const Node *node, const Computed &parent, bool keepHidden = false) {
         auto styled = std::make_unique<Styled>();
         if (node->isText()) {
             styled->text = node->text;
@@ -642,7 +675,7 @@ private:
         Computed self;
         self.declared = cascade(node);
         const QString display = self.declared.value("display").toLower();
-        if (display == "none" || isHidden(self.declared))
+        if (!keepHidden && (display == "none" || isHidden(self.declared)))
             return nullptr;
         styled->node = node;
 
@@ -730,6 +763,9 @@ private:
             }
         }
 
+        // Written only when this element sets them. Stamping an inherited
+        // italic onto every child changes lines the book already styled, and
+        // Qt does inherit font-style inside a block once the block has it.
         const QString fontStyle = self.declared.value("font-style").toLower();
         if (fontStyle == "italic" || fontStyle == "oblique")
             style << "font-style: italic";
@@ -833,6 +869,27 @@ private:
         return false;
     }
 
+    // Notes are taken from the source tree, so display:none (how an EPUB hides
+    // a footnote that opens in place) does not throw the note away.
+    void harvestNotes(const Node *node, const Computed &parent, QHash<QString, QString> *notes) {
+        if (!node || node->isText())
+            return;
+        if (isNote(node)) {
+            if (auto styled = build(node, parent, true)) {
+                QString html;
+                for (const auto &child : styled->children)
+                    write(child.get(), &html, true);
+                const QString id = node->attribute("id");
+                if (!id.isEmpty())
+                    notes->insert(id, html.trimmed());
+            }
+            return;
+        }
+        const Computed next = carry(node, parent);
+        for (const auto &child : node->children)
+            harvestNotes(child.get(), next, notes);
+    }
+
     static void collectNotes(const Styled *styled, QHash<QString, QString> *notes) {
         if (!styled->node)
             return;
@@ -909,6 +966,20 @@ void index(Node *node) {
 
 } // namespace
 
+// @media screen, @media all, and a bare @media carry rules a screen reader
+// should keep. print, amzn-mobi, and feature queries such as
+// prefers-color-scheme stay out: those are not how the book is read here.
+bool mediaKept(const QString &prelude) {
+    if (!prelude.startsWith("@media", Qt::CaseInsensitive))
+        return false;
+    const QString query = prelude.mid(6).trimmed();
+    if (query.isEmpty())
+        return true;
+    static const QRegularExpression type("(?:^|[\\s,])(screen|all)(?=$|[\\s,])",
+                                         QRegularExpression::CaseInsensitiveOption);
+    return type.match(query).hasMatch();
+}
+
 Sheet Sheet::parse(const QString &source) {
     Sheet sheet;
     const QString css = stripComments(source);
@@ -938,6 +1009,8 @@ Sheet Sheet::parse(const QString &source) {
             i = j;
             if (prelude.startsWith('@')) {
                 if (prelude.startsWith("@supports", Qt::CaseInsensitive))
+                    walk(body);
+                else if (mediaKept(prelude))
                     walk(body);
                 continue;
             }
@@ -981,6 +1054,8 @@ std::shared_ptr<const Rules> compile(const QList<const Sheet *> &sheets) {
             for (const auto &selector : rule.selectors) {
                 const int index = int(rules->all.size());
                 rules->all.push_back({selector.get(), &rule.declarations, order});
+                if (selector->parts.isEmpty())
+                    continue;
                 const Compound &last = selector->parts.first();
                 if (!last.id.isEmpty())
                     rules->byId[last.id] << index;
