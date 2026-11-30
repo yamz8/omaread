@@ -2155,6 +2155,16 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!contents->property("visible").toBool());
         QVERIFY(!backend.sidebar());
+        // A window too narrow for the column beside the pane wraps the text
+        // into the gap, instead of clipping the line off the window.
+        window->setWidth(560);
+        QTest::keyClick(window, Qt::Key_T);
+        QTRY_VERIFY(contents->property("opened").toBool());
+        QTRY_VERIFY(column->x() + 1 >= contents->property("width").toDouble());
+        QTRY_VERIFY(column->x() + column->width() <= window->width());
+        window->setWidth(wide);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!contents->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_BracketLeft);
         QCOMPARE(backend.section(), 1);
         QTest::keyClick(window, Qt::Key_BracketRight);

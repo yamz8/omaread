@@ -249,12 +249,15 @@ ApplicationWindow {
         }
         const r = panels[panelIndex], a = aspect(backend.section), pad = 24, m = spreadRow.margin
         const fitted = spreadRow.fitted
-        const z = Math.max(1, Math.min(8, Math.min((view.width - 2 * pad) / (r.width * fitted * a),
+        const gap = Math.max(48, view.width - win.contentsInset - win.notebookInset)
+        const z = Math.max(1, Math.min(8, Math.min((gap - 2 * pad) / (r.width * fitted * a),
                                                      (view.height - 2 * pad) / (r.height * fitted))))
         restoring = true
         zoom = z
         const ph = fitted * z, pw = ph * a
-        const rowX = Math.max(m, (view.width - pw) / 2)
+        const left = (win.rightToLeft ? win.notebookInset : win.contentsInset) + m
+        const room = Math.max(0, view.width - win.contentsInset - win.notebookInset - 2 * m)
+        const rowX = left + Math.max(0, (room - pw) / 2)
         const cx = rowX + (r.x + r.width / 2) * pw, cy = m + (r.y + r.height / 2) * ph
         view.contentX = Math.max(0, Math.min(cx - view.width / 2, Math.max(0, pw + 2 * m - view.width)))
         view.contentY = Math.max(0, Math.min(cy - view.height / 2, Math.max(0, ph + 2 * m - view.height)))
@@ -606,9 +609,11 @@ ApplicationWindow {
             if (backend.section === backend.sectionCount - 1 && view.contentHeight <= view.height)
                 backend.position = 1
         }
-        // Zoomed in on a page, the reader's place across it stays.
+        // Zoomed in on a page, the reader's place across it stays. A flowing
+        // column wider than the gap shows its start, not a slice of the middle.
         view.contentX = backend.paged && zoom > 1 ? Math.max(0, Math.min(view.contentX, view.contentWidth - view.width))
-                                                  : Math.max(0, (view.contentWidth - view.width) / 2)
+                      : backend.paged ? Math.max(0, (view.contentWidth - view.width) / 2)
+                      : win.rightToLeft ? Math.max(0, view.contentWidth - view.width) : 0
         restoring = false
     }
     // Brings a place in the text into view, a little below the top.
@@ -1394,7 +1399,10 @@ ApplicationWindow {
                             // keys move through the book.
                             acceptedButtons: Qt.NoButton
                             boundsBehavior: Flickable.StopAtBounds
-                            contentWidth: backend.paged ? Math.max(width, spreadRow.width + 2 * spreadRow.margin) : width
+                            // A column or page that still hangs past the gap can be scrolled
+                            // to, instead of being clipped at the window's edge.
+                            contentWidth: backend.paged ? Math.max(width, spreadRow.x + spreadRow.width + spreadRow.margin)
+                                                         : Math.max(width, prose.x + prose.width + prose.margin)
                             // A flowing book's last page is shown whole, the view's height below its start.
                             contentHeight: backend.paged ? spreadRow.height + 2 * spreadRow.margin
                                                          : Math.max(prose.height + 2 * prose.margin, win.lastPageTop + height)
@@ -1472,7 +1480,10 @@ ApplicationWindow {
                                 objectName: "spread"
                                 readonly property int margin: 16
                                 readonly property real aspects: win.shownPages.reduce((sum, page) => sum + win.aspect(page), 0) || 1
-                                readonly property real available: view.width - 2 * margin - spacing * Math.max(0, win.shownPages.length - 1)
+                                // The gap between the panes, so a page fits beside them instead of
+                                // running under one or off the window.
+                                readonly property real available: Math.max(48, view.width - win.contentsInset - win.notebookInset
+                                                                            - 2 * margin - spacing * Math.max(0, win.shownPages.length - 1))
                                 readonly property real fitted: win.fitWidth ? available / aspects
                                                                             : Math.min(view.height - 2 * margin, available / aspects)
                                 readonly property real pageHeight: Math.max(48, fitted * win.zoom)
@@ -1531,19 +1542,21 @@ ApplicationWindow {
                                 Accessible.name: backend.chapterLabel || backend.title
                                 readonly property int margin: 40
                                 visible: !backend.paged
-                                // Centered between the panes open beside it, as far as the
-                                // window allows. The text never changes width, and with it
-                                // the page count, so on a narrow window a pane lies over it.
+                                // Beside the panes, not under them. The column keeps its width
+                                // when the gap allows, so page numbers stay; a narrower window
+                                // wraps into the gap rather than clipping the line off the side.
                                 x: {
-                                    // Beside the panes, not under them. Width stays put, so
-                                    // page numbers do; a column wider than the gap scrolls.
                                     const left = win.rightToLeft ? win.notebookInset : win.contentsInset
                                     const right = win.rightToLeft ? win.contentsInset : win.notebookInset
                                     const room = view.width - left - right
                                     return width <= room ? left + Math.max(0, (room - width) / 2) : left
                                 }
                                 y: margin
-                                width: Math.max(200, Math.min(view.width - 2 * 32, win.readingSize * win.columnChars))
+                                width: {
+                                    const room = Math.max(0, view.width - win.contentsInset - win.notebookInset - 32)
+                                    const preferred = Math.min(Math.max(0, view.width - 2 * 32), win.readingSize * win.columnChars)
+                                    return Math.max(200, room >= 200 ? Math.min(preferred, room) : preferred)
+                                }
                                 text: backend.text
                                 textFormat: backend.textFormat
                                 baseUrl: backend.baseUrl
@@ -1883,8 +1896,12 @@ ApplicationWindow {
                         }
                     }
                     Label {
+                        id: chapterLabel
                         Layout.fillWidth: true
                         Layout.preferredWidth: 2
+                        // Three labels in the sliver beside a pane on a narrow
+                        // window all elide to nothing; the chapter gives way.
+                        visible: statusBar.width > win.uiSize * 28
                         horizontalAlignment: Text.AlignHCenter
                         objectName: "chapter"
                         text: backend.chapterLabel
@@ -1894,7 +1911,9 @@ ApplicationWindow {
                     Label {
                         objectName: "where"
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 2
+                        // When the chapter has given way, keep the place and let
+                        // the title elide, instead of eating both from the middle.
+                        Layout.preferredWidth: chapterLabel.visible ? 2 : implicitWidth
                         horizontalAlignment: Text.AlignRight
                         text: win.whereText()
                         color: win.muted
