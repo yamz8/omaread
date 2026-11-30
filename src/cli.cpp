@@ -15,7 +15,7 @@
 
 namespace {
 
-void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", qPrintable(text)); }
+void print(FILE *stream, const QString &text) { fprintf(stream, "%s\n", text.toUtf8().constData()); }
 void print(const QJsonObject &object) { fputs(QJsonDocument(object).toJson().constData(), stdout); }
 int fail(const QString &message) {
     print(stderr, message);
@@ -126,7 +126,7 @@ int text(const QStringList &arguments) {
         if (command.isJson())
             sections.append(QJsonObject{{"section", section + 1}, {"text", words}});
         else
-            fputs(qPrintable(words + (words.endsWith('\n') ? "" : "\n") + (section < last ? "\n" : "")), stdout);
+            fputs((words + (words.endsWith('\n') ? "" : "\n") + (section < last ? "\n" : "")).toUtf8().constData(), stdout);
     }
     if (command.isJson())
         print(QJsonObject{{"title", book->title}, {"sections", sections}});
@@ -186,7 +186,7 @@ int highlights(const QStringList &arguments) {
         const QJsonArray books = QJsonDocument::fromJson(state.readAll()).object().value("books").toArray();
         for (const QJsonValue &value : books) {
             const QJsonObject entry = value.toObject();
-            if (entry.value("path").toString() != book->path)
+            if (!Backend::sameFile(entry.value("path").toString(), book->path))
                 continue;
             for (const QJsonValue &mark : entry.value("highlights").toArray()) {
                 const QJsonObject m = mark.toObject();

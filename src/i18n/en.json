@@ -157,6 +157,7 @@
   "That password didn't open %1. Try again.": "That password didn't open %1. Try again.",
   "The XDG desktop portal file chooser is not available.": "The XDG desktop portal file chooser is not available.",
   "The dictionary has nothing for this.": "The dictionary has nothing for this.",
+  "The library could not be read, so it was left as it is.": "The library could not be read, so it was left as it is.",
   "The portal file picker failed: %1": "The portal file picker failed: %1",
   "There are no words there to copy": "There are no words there to copy",
   "This book has no table of contents. Use [ and ] to move between sections.": "This book has no table of contents. Use [ and ] to move between sections.",
