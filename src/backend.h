@@ -218,6 +218,9 @@ public:
     // A page's panels, each {x, y, width, height} as fractions of it, in reading
     // order. The first ask finds them in the background, and says so after.
     Q_INVOKABLE QVariantList panelsOf(int page);
+    // False while a page's panels are still being found. An empty list is then
+    // "not ready", not "this page has no panels".
+    Q_INVOKABLE bool panelsReady(int page) const;
     void setRightToLeft(bool rightToLeft);
     QVariantList highlights() const;
     QVariantList notebook() const;
