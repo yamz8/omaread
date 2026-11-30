@@ -1027,6 +1027,10 @@ QVariantList Backend::panelsOf(int page) {
     return list;
 }
 
+bool Backend::panelsReady(int page) const {
+    return m_panels.contains(page);
+}
+
 void Backend::setRightToLeft(bool rightToLeft) {
     Entry *entry = openEntry();
     if (!entry || rightToLeft == this->rightToLeft())

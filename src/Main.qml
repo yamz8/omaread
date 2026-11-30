@@ -212,13 +212,14 @@ ApplicationWindow {
     // window, then on to the next page's first panel. A page without panels
     // is shown whole.
     property bool panelView: false
+    property int trackedBook: -1
     property int panelIndex: 0
     property bool panelFromEnd: false
     readonly property var panels: {
         void backend.panelsFound
         return panelView && backend.paged ? backend.panelsOf(backend.section) : []
     }
-    onPanelsChanged: if (panelView) {
+    onPanelsChanged: if (panelView && backend.panelsReady(backend.section)) {
         if (panelFromEnd)
             panelIndex = Math.max(0, panels.length - 1)
         panelFromEnd = false
@@ -267,9 +268,14 @@ ApplicationWindow {
             return
         }
         if (panelView) {
-            panelIndex = 0
-            if (backend.section + 1 < backend.sectionCount)
-                jump(backend.section + 1, 0)
+            if (backend.section + 1 >= backend.sectionCount)
+                return
+            const next = backend.section + 1
+            turn(1, () => {
+                panelIndex = 0
+                backend.goTo(next, 0)
+                Qt.callLater(restore)
+            })
             return
         }
         // A flowing book turns a page at a time, as split into pages.
@@ -494,6 +500,12 @@ ApplicationWindow {
     function goBack() { if (backend.goBack()) Qt.callLater(restore) }
     function goForward() { if (backend.goForward()) Qt.callLater(restore) }
     function jump(section, position) {
+        const count = backend.sectionCount
+        const next = Math.max(0, Math.min(section, Math.max(0, count - 1)))
+        // ] on the last section, and [ on the first, must not rewind to its start.
+        if (next === backend.section && section !== backend.section)
+            return
+        section = next
         if (section === backend.section) {
             backend.goTo(section, position)
             Qt.callLater(restore)
@@ -589,8 +601,11 @@ ApplicationWindow {
             measurePages()
         view.contentY = backend.position * Math.max(0, view.contentHeight - view.height)
         // A flowing book shows a whole page, the one the place is on.
-        if (!backend.paged)
+        if (!backend.paged) {
             view.contentY = pageTops[pageIndexAt(view.contentY)]
+            if (backend.section === backend.sectionCount - 1 && view.contentHeight <= view.height)
+                backend.position = 1
+        }
         // Zoomed in on a page, the reader's place across it stays.
         view.contentX = backend.paged && zoom > 1 ? Math.max(0, Math.min(view.contentX, view.contentWidth - view.width))
                                                   : Math.max(0, (view.contentWidth - view.width) / 2)
@@ -661,7 +676,12 @@ ApplicationWindow {
         const max = view.contentHeight - view.height
         if (max <= 0)
             return { from: 0, to: 1.0001 }
-        return { from: view.contentY / max, to: Math.min(1.0001, (view.contentY + view.height * 0.9) / max) }
+        const from = view.contentY / max
+        const at = pageIndexAt(view.contentY)
+        // End at the next page, not 90% of the window down: that reached into
+        // the following page and B removed its bookmark.
+        const edge = at + 1 < pageTops.length ? pageTops[at + 1] : view.contentY + view.height
+        return { from: from, to: Math.max(from + 0.0001, Math.min(1.0001, edge / max)) }
     }
     readonly property bool bookmarkHere: {
         void view.contentY
@@ -838,7 +858,15 @@ ApplicationWindow {
         // view still scrolled for the old one isn't the reader moving: taken
         // for it, a jump to a chapter's start landed as far down as the place left.
         function onBookChanged() {
-            win.restoring = true; win.panelView = false; win.zoom = 1; win.finding = false; win.screenStarted = Date.now(); Qt.callLater(win.restore)
+            // Reading direction also emits this. Only a different book resets
+            // panel view and zoom.
+            if (backend.bookId !== win.trackedBook) {
+                win.trackedBook = backend.bookId
+                win.panelView = false
+                win.zoom = 1
+                win.finding = false
+            }
+            win.restoring = true; win.screenStarted = Date.now(); Qt.callLater(win.restore)
             // The contents sidebar comes back with the next book, as it was left.
             if (backend.open) {
                 if (backend.sidebar)
@@ -853,7 +881,13 @@ ApplicationWindow {
                 notebook.close()
             }
         }
-        function onSectionChanged() { win.restoring = true; win.clearSelections(); Qt.callLater(win.restore) }
+        function onSectionChanged() {
+            if (win.panelView && !win.panelFromEnd)
+                win.panelIndex = 0
+            win.restoring = true
+            win.clearSelections()
+            Qt.callLater(win.restore)
+        }
         // New text, for a new section or a new text size: its layout moves the
         // view, which mustn't move the reader's place.
         // The end of the book: said once, as the library marks it finished.
@@ -936,9 +970,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+N"; enabled: backend.open && (!win.busy || contents.visible || notebook.visible); onActivated: notebook.toggle() }
     Shortcut { sequence: "G"; enabled: win.reading; onActivated: skim.open() }
     Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.shelfKeys && backend.library.length > 0; onActivated: shelfSearch.forceActiveFocus() }
-    Shortcut { sequences: ["/", StandardKey.Find]; enabled: backend.open && settled && !help.opened && !contents.visible && !notebook.visible && !skim.visible; onActivated: win.startFinding() }
-    Shortcut { sequences: ["N", StandardKey.FindNext]; enabled: win.reading && backend.hitCount > 0; onActivated: backend.nextHit() }
-    Shortcut { sequences: ["Shift+N", StandardKey.FindPrevious]; enabled: win.reading && backend.hitCount > 0; onActivated: backend.previousHit() }
+    Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.reading; onActivated: win.startFinding() }
+    Shortcut { sequences: ["N", StandardKey.FindNext]; enabled: (win.reading || (win.finding && !findField.activeFocus)) && backend.hitCount > 0; onActivated: backend.nextHit() }
+    Shortcut { sequences: ["Shift+N", StandardKey.FindPrevious]; enabled: (win.reading || (win.finding && !findField.activeFocus)) && backend.hitCount > 0; onActivated: backend.previousHit() }
     Shortcut { sequences: ["+", "="]; enabled: win.reading; onActivated: win.resize(1) }
     Shortcut { sequence: "-"; enabled: win.reading; onActivated: win.resize(-1) }
     Shortcut { sequence: "0"; enabled: win.reading; onActivated: win.resize(0) }
@@ -1385,7 +1419,7 @@ ApplicationWindow {
                             // notch, or a swipe's worth, a page, and one turn per swipe.
                             WheelHandler {
                                 acceptedModifiers: Qt.NoModifier
-                                enabled: !backend.paged
+                                enabled: win.reading && (!backend.paged || view.contentHeight <= view.height + 2)
                                 target: null
                                 property real gathered: 0
                                 property double rested: 0
@@ -1420,8 +1454,12 @@ ApplicationWindow {
                                     last = activeScale
                                 }
                             }
-                            onContentYChanged: if (!win.restoring && contentHeight > height)
-                                backend.position = contentY / (contentHeight - height)
+                            onContentYChanged: if (!win.restoring) {
+                                if (contentHeight > height)
+                                    backend.position = contentY / (contentHeight - height)
+                                else if (!backend.paged && backend.section === backend.sectionCount - 1)
+                                    backend.position = 1
+                            }
                             onContentHeightChanged: Qt.callLater(win.restore)
                             onHeightChanged: Qt.callLater(win.restore)
                             onWidthChanged: Qt.callLater(win.restore)
@@ -1442,7 +1480,12 @@ ApplicationWindow {
                                 // A manga's spread starts on the right.
                                 layoutDirection: win.bookRightToLeft ? Qt.RightToLeft : Qt.LeftToRight
                                 visible: backend.paged
-                                x: Math.max(margin, (view.width - width) / 2)
+                                x: {
+                                    const left = (win.rightToLeft ? win.notebookInset : win.contentsInset) + margin
+                                    const right = (win.rightToLeft ? win.contentsInset : win.notebookInset) + margin
+                                    const room = view.width - left - right
+                                    return width <= room ? left + (room - width) / 2 : left
+                                }
                                 y: margin
                                 spacing: 8
 
@@ -1456,7 +1499,8 @@ ApplicationWindow {
                                         tint: win.tint
                                         crop: win.crop(modelData)
                                         highlight: theme.accent
-                                        spotlight: win.panelView && win.panels.length > 0 && modelData === backend.section
+                                        spotlight: win.panelView && win.panelIndex >= 0 && win.panelIndex < win.panels.length
+                                                   && modelData === backend.section
                                                    ? Qt.rect(win.panels[win.panelIndex].x, win.panels[win.panelIndex].y,
                                                              win.panels[win.panelIndex].width, win.panels[win.panelIndex].height)
                                                    : Qt.rect(0, 0, 0, 0)
@@ -1491,11 +1535,12 @@ ApplicationWindow {
                                 // window allows. The text never changes width, and with it
                                 // the page count, so on a narrow window a pane lies over it.
                                 x: {
-                                    // The panes' sides as they are on screen.
+                                    // Beside the panes, not under them. Width stays put, so
+                                    // page numbers do; a column wider than the gap scrolls.
                                     const left = win.rightToLeft ? win.notebookInset : win.contentsInset
                                     const right = win.rightToLeft ? win.contentsInset : win.notebookInset
-                                    const between = left + (view.width - left - right - width) / 2
-                                    return Math.max(Math.min(between, view.width - width - 16), Math.min(16, (view.width - width) / 2))
+                                    const room = view.width - left - right
+                                    return width <= room ? left + Math.max(0, (room - width) / 2) : left
                                 }
                                 y: margin
                                 width: Math.max(200, Math.min(view.width - 2 * 32, win.readingSize * win.columnChars))
@@ -1780,7 +1825,7 @@ ApplicationWindow {
                             }
                             Keys.onReturnPressed: event => submit(event.modifiers & Qt.ShiftModifier)
                             Keys.onEnterPressed: event => submit(event.modifiers & Qt.ShiftModifier)
-                            Keys.onEscapePressed: win.stopFinding()
+                            Keys.onEscapePressed: view.forceActiveFocus()
                             // Up and Down move through the matches, as the list shows them.
                             Keys.onUpPressed: if (backend.hitCount > 0) backend.previousHit()
                             Keys.onDownPressed: if (backend.hitCount > 0) backend.nextHit()
@@ -2181,7 +2226,9 @@ ApplicationWindow {
                     flat: true
                     Material.roundedScale: theme.radius
                     onClicked: {
-                        Qt.openUrlExternally("https://en.wiktionary.org/wiki/" + encodeURIComponent(lookup.word.toLowerCase()))
+                        const code = String(translator.language || "en").toLowerCase()
+                        const host = code === "zh-cn" || code === "zh-tw" ? "zh" : code === "pt-br" ? "pt" : code === "es-mx" ? "es" : code.split("-")[0]
+                        Qt.openUrlExternally("https://" + host + ".wiktionary.org/wiki/" + encodeURIComponent(lookup.word.toLocaleLowerCase(Qt.locale())))
                         lookup.close()
                     }
                 }
@@ -3100,7 +3147,12 @@ ApplicationWindow {
             radius: theme.radius
         }
         onOpened: { passwordField.text = ""; passwordField.forceActiveFocus() }
-        onAccepted: backend.unlock(passwordField.text)
+        onClosed: passwordField.text = ""
+        onAccepted: {
+            const typed = passwordField.text
+            passwordField.text = ""
+            backend.unlock(typed)
+        }
         onRejected: backend.cancelPassword()
 
         ColumnLayout {

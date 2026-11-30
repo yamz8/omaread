@@ -1587,6 +1587,11 @@ private slots:
         QTest::qWait(300);
         QCOMPARE(backend.position(), 0.0);
         QCOMPARE(view->property("contentY").toDouble(), 0.0);
+        // No next section: ] must not rewind to the start of this one.
+        backend.setPosition(0.4);
+        QTest::keyClick(window, Qt::Key_BracketRight);
+        QCOMPARE(backend.section(), 1);
+        QVERIFY(backend.position() > 0.3);
 
         // A jump leaves a place to come back to: halfway down the first chapter,
         // End goes to the last, Backspace returns, and Shift+Backspace goes on.
@@ -2221,6 +2226,8 @@ private slots:
         QTRY_COMPARE(prose->property("selectedText").toString(), QString("Shorter"));
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(!findField->hasActiveFocus());
+        QCOMPARE(backend.hitCount(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
         QCOMPARE(backend.hitCount(), 0);
         prose->setProperty("cursorPosition", 0);
         QMetaObject::invokeMethod(prose, "select", Q_ARG(int, 0), Q_ARG(int, 5));
