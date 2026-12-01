@@ -1236,11 +1236,25 @@ QList<SearchHit> Book::search(const QString &words, const std::atomic_bool *canc
                 continue;
             const QSizeF size = page->pageSizeF();
             int occurrence = 0;
-            for (const QRectF &rect : page->search(needle, Poppler::Page::IgnoreCase | Poppler::Page::IgnoreDiacritics))
-                hits << SearchHit{index, occurrence++,
-                                  QRectF(rect.x() / size.width(), rect.y() / size.height(), rect.width() / size.width(),
-                                         rect.height() / size.height()),
-                                  -1, {}, 0};
+            for (const QRectF &rect : page->search(needle, Poppler::Page::IgnoreCase | Poppler::Page::IgnoreDiacritics)) {
+                SearchHit hit{index, occurrence++,
+                              QRectF(rect.x() / size.width(), rect.y() / size.height(), rect.width() / size.width(),
+                                     rect.height() / size.height()),
+                              -1, {}, 0};
+                // The words around it: the line it's on, across the page.
+                const QString line = page->text(QRectF(0, rect.y(), size.width(), rect.height())).simplified();
+                const qsizetype at = line.indexOf(needle, 0, Qt::CaseInsensitive);
+                if (at >= 0) {
+                    qsizetype from = std::max<qsizetype>(0, at - 60), to = std::min(line.size(), at + needle.size() + 90);
+                    if (from > 0)
+                        if (const qsizetype space = line.indexOf(' ', from); space >= 0 && space < at)
+                            from = space + 1;
+                    hit.context = (from > 0 ? QStringLiteral("…") : QString()) + line.mid(from, to - from)
+                                  + (to < line.size() ? QStringLiteral("…") : QString());
+                    hit.contextAt = int(at - from) + (from > 0 ? 1 : 0);
+                }
+                hits << hit;
+            }
         }
         return hits;
     }

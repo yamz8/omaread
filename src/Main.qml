@@ -1562,7 +1562,7 @@ ApplicationWindow {
                                 font.pixelSize: win.readingSize
                                 // Noto Serif comes with Omarchy; elsewhere fontconfig finds the
                                 // nearest. The sans is the desktop's own.
-                                font.family: backend.typeface === "serif" ? "Noto Serif" : win.font.family
+                                font.family: backend.typeface === "serif" ? "Noto Serif" : "Noto Sans"
                                 color: theme.foreground
                                 selectionColor: theme.accent
                                 selectedTextColor: theme.accentForeground
@@ -2414,7 +2414,7 @@ ApplicationWindow {
                                         text: choice.modelData.label
                                         color: choice.chosen ? theme.accentForeground : theme.foreground
                                         font.family: settingRow.modelData.key === "typeface" && choice.modelData.value === "serif"
-                                                     ? "Noto Serif" : win.font.family
+                                                     ? "Noto Serif" : "Noto Sans"
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -3374,8 +3374,8 @@ ApplicationWindow {
                 Repeater {
                     model: [
                         { title: qsTr("Reading"), keys: [
-                            { keys: "Space  PgDn", action: qsTr("Next screen or page") },
-                            { keys: "Shift+Space  PgUp", action: qsTr("Previous screen or page") },
+                            { keys: "Space  PgDn", action: qsTr("Next page") },
+                            { keys: "Shift+Space  PgUp", action: qsTr("Previous page") },
                             { keys: "→  ←", action: qsTr("Next or previous, as the book reads") },
                             { keys: "↓ ↑  J K", action: qsTr("Next or previous page; scroll a PDF or comic") },
                             { keys: "]  [  Home  End", action: qsTr("Next, previous, first or last section") },
