@@ -1877,19 +1877,10 @@ private slots:
         }
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!bar->property("visible").toBool());
-        // A note on it puts a mark after it, and resting the pointer on the
-        // highlight shows the note in a card, whose Edit opens the editor.
-        auto marks = [&] {
-            int shown = 0;
-            for (QQuickItem *child : prose->childItems())
-                if (child->objectName() == "noteMark" && child->isVisible())
-                    ++shown;
-            return shown;
-        };
-        QCOMPARE(marks(), 0);
+        // With a note on it, resting the pointer on the highlight shows the
+        // note in a card, whose Edit opens the editor.
         const QPoint away(10, window->height() / 2);
         backend.setHighlightNote(0, "Who keeps the light.");
-        QTRY_COMPARE(marks(), 1);
         QObject *note = window->findChild<QObject *>("note");
         QTest::mouseMove(window, away);
         QTest::mouseMove(window, click);

@@ -761,7 +761,7 @@ ApplicationWindow {
         return prose.selectedText
     }
     // Where a highlight ends in the text: just after its last letter, on
-    // that letter's line, where its note's mark sits and its card points.
+    // that letter's line, where its note's card points.
     function highlightEnd(h) {
         const last = prose.positionToRectangle(Math.max(h.start, h.end - 1))
         const end = prose.positionToRectangle(h.end)
@@ -1634,27 +1634,6 @@ ApplicationWindow {
                                     id: highlightPeek
                                     interval: 120
                                     onTriggered: if (win.hoveredNote >= 0 && !win.busy) note.showHighlight(win.hoveredNote, true)
-                                }
-                                // A dot after each highlight with a note, in its color,
-                                // so a passage written about shows it.
-                                Repeater {
-                                    model: backend.paged ? [] : backend.highlights
-                                    delegate: Rectangle {
-                                        required property var modelData
-                                        readonly property bool here: modelData.section === backend.section && modelData.note !== ""
-                                        readonly property rect at: {
-                                            void prose.contentHeight; void prose.width; void prose.text
-                                            return here ? win.highlightEnd(modelData) : Qt.rect(0, 0, 0, 0)
-                                        }
-                                        objectName: "noteMark"
-                                        visible: here
-                                        width: 5
-                                        height: 5
-                                        radius: 2.5
-                                        color: win.highlightInk(modelData.color)
-                                        x: Math.round(at.x + 2)
-                                        y: Math.round(at.y + at.height * 0.18)
-                                    }
                                 }
                             }
                         }
