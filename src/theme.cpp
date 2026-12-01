@@ -220,6 +220,7 @@ void Theme::reload() {
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
     const bool light = palette.colors.isEmpty() ? false : palette.light;
     if (palette.colors != m_colors || light != m_light || textSize != m_textSize) {
+        emit aboutToChange();
         m_colors = palette.colors;
         m_light = light;
         m_textSize = std::clamp(textSize, 8, 48);

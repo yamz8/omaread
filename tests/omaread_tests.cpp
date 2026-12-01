@@ -33,6 +33,7 @@
 #include "pageprovider.h"
 #include "stylesheet.h"
 #include "theme.h"
+#include "themefade.h"
 #include "translator.h"
 
 namespace {
@@ -1492,6 +1493,61 @@ private slots:
         run = omaread({"skill"});
         QCOMPARE(run.code, 0);
         QVERIFY(run.out.startsWith("---\nname: omaread"));
+    }
+
+    void chaptersNamedByNumberAreCalledChapters() {
+        QTemporaryDir dir, files;
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        backend.openFile(writeText(files.filePath("numbers.md"), "# I\n\nThe first.\n\n# II.\n\nThe second.\n\n# Coda\n\nThe end.\n"));
+        QTRY_VERIFY(backend.isOpen());
+        const QVariantList toc = backend.toc();
+        QCOMPARE(toc.size(), 3);
+        QCOMPARE(toc[0].toMap().value("title").toString(), QString("Chapter I"));
+        QCOMPARE(toc[1].toMap().value("title").toString(), QString("Chapter II"));
+        QCOMPARE(toc[2].toMap().value("title").toString(), QString("Coda"));
+        // The footer names it the same way.
+        backend.goTo(toc[1].toMap().value("section").toInt());
+        QTRY_COMPARE(backend.chapterLabel(), QString("Chapter II"));
+    }
+
+    void windowFadesToANewTheme() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "background = \"#101010\"\nforeground = \"#e0e0e0\"\n"));
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        ThemeFade::install(engine, window, &theme);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *fade = item(window->contentItem(), "themeFade");
+        QVERIFY(fade);
+        QVERIFY(!fade->isVisible());
+
+        // The old colors are pictured as the new arrive, and fade away.
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "background = \"#f4f0e8\"\nforeground = \"#202020\"\n"));
+        QTRY_VERIFY(theme.light());
+        QVERIFY(window->property("themeSnapshot").toString().startsWith("image://themefade/"));
+        QVERIFY(fade->isVisible());
+        QVERIFY(fade->opacity() > 0.5);
+        QCOMPARE(fade->property("status").toInt(), 1);    // Image.Ready
+        QTRY_VERIFY(fade->opacity() > 0 && fade->opacity() < 0.9);
+        QTRY_VERIFY(!fade->isVisible());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
     void windowSetsTheTextFromTheSettings() {

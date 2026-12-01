@@ -46,8 +46,11 @@ ApplicationWindow {
     readonly property int uiSize: font.pixelSize
     // The reading text, as a multiple of the desktop's text size.
     readonly property int readingSize: Math.round(theme.textSize * backend.textScale)
-    // The reading settings, as the text view uses them.
-    readonly property real lineHeight: backend.lineSpacing === "compact" ? 1.2 : backend.lineSpacing === "relaxed" ? 1.65 : 1.4
+    // The reading settings, as the text view uses them. The spacing is a
+    // multiple of the typeface's own line height, already about 1.35 times
+    // the text size, so lines sit about 1.35, 1.55 and 1.8 times apart, as a
+    // printed book's and Kindle's do.
+    readonly property real lineHeight: backend.lineSpacing === "compact" ? 1.0 : backend.lineSpacing === "relaxed" ? 1.33 : 1.15
     readonly property int columnChars: backend.columnWidth === "narrow" ? 28 : backend.columnWidth === "wide" ? 42 : 34
 
     // Single-key shortcuts rest while a popup or the search field has the keyboard.
@@ -685,22 +688,35 @@ ApplicationWindow {
         const key = name === "pink" ? "magenta" : name
         return theme.colors[key] || theme.accent
     }
+    // On a dark theme a highlight is laid on as a marker pen would: the color
+    // itself, with the words over it in the theme's dark ink, lightened only
+    // where a theme's color is too dark for that ink to read at 4.5:1. On a
+    // light theme, a pale wash of the color under the usual text.
     readonly property var highlightPaint: {
         const paint = {}
         for (const name of ["yellow", "green", "blue", "pink"]) {
             const c = highlightInk(name)
-            // Light enough that the text on it reads at 4.5:1 or better in
-            // every theme Omarchy ships.
-            paint[name] = Qt.tint(theme.background, Qt.rgba(c.r, c.g, c.b, theme.light ? 0.32 : 0.28))
+            if (theme.light) {
+                paint[name] = Qt.tint(theme.background, Qt.rgba(c.r, c.g, c.b, 0.32))
+                continue
+            }
+            let fill = Qt.rgba(c.r, c.g, c.b, 1)
+            for (let i = 0; i < 12 && contrast(theme.background, fill) < 4.5; ++i)
+                fill = Qt.tint(fill, Qt.rgba(1, 1, 1, 0.15))
+            paint[name] = fill
         }
         return paint
     }
+    // The words' color over a highlight: none on a light theme, where the
+    // theme's text stays.
+    readonly property var highlightText: theme.light ? ({}) : ({ yellow: theme.background, green: theme.background,
+                                                                 blue: theme.background, pink: theme.background })
     // On a PDF's or comic's page, which is paper whatever the theme: the colors
     // themselves, laid over the page.
     readonly property var highlightInks: ({ yellow: highlightInk("yellow"), green: highlightInk("green"),
                                             blue: highlightInk("blue"), pink: highlightInk("pink") })
     property string lastHighlightColor: "yellow"
-    function paintHighlights() { backend.paintHighlights(prose.textDocument, highlightPaint) }
+    function paintHighlights() { backend.paintHighlights(prose.textDocument, highlightPaint, highlightText) }
     // A selection made with the mouse, or a highlight clicked: the bar offers
     // what can be done with it.
     function showSelectionBar(existing) {
@@ -1076,8 +1092,9 @@ ApplicationWindow {
                         Label {
                             objectName: "shelfOrder"
                             color: win.muted
-                            text: qsTr("S: %1").arg(win.sortName(backend.librarySort)) + "  ·  "
-                                  + (backend.libraryView === "grid" ? qsTr("V: list") : qsTr("V: covers")) + "  ·  " + qsTr("? for keys")
+                            // The order, a click (or S) away from the next; the
+                            // keys are behind ?, not spelled out over the shelf.
+                            text: qsTr("Sort by: %1").arg(win.sortName(backend.librarySort))
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
@@ -1674,22 +1691,27 @@ ApplicationWindow {
 
                 // The matches, each in the words around it, to choose from. The
                 // current one is the one the text shows.
+                // A card over the page, as wide as a comfortable line, the
+                // words around each match set in the book's own typeface.
                 Rectangle {
                     id: findResults
                     objectName: "findResults"
-                    anchors.left: parent.left
-                    anchors.right: parent.right
+                    anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: findBar.top
-                    height: Math.min(hitRows.contentHeight, Math.round(win.uiSize * 3.6) * 5) + 8
+                    anchors.bottomMargin: 12
+                    width: Math.min(parent.width - 32, Math.round(win.uiSize * 48))
+                    height: Math.min(hitRows.contentHeight, hitRows.rowHeight * 4) + 12
                     visible: win.finding && backend.hitCount > 0 && !backend.searching
                     color: theme.background
                     border.color: theme.colors.selection
+                    radius: theme.radius
 
                     ListView {
                         id: hitRows
                         objectName: "hitRows"
+                        readonly property int rowHeight: Math.round(win.uiSize * 1.4 + win.uiSize * 1.1 * 1.35 * 2 + 18)
                         anchors.fill: parent
-                        anchors.margins: 4
+                        anchors.margins: 6
                         clip: true
                         model: backend.hitList
                         currentIndex: backend.hitIndex < count ? backend.hitIndex : -1
@@ -1703,7 +1725,7 @@ ApplicationWindow {
                             required property int index
                             required property var modelData
                             width: ListView.view.width
-                            height: Math.round(win.uiSize * 3.6)
+                            height: hitRows.rowHeight
                             radius: Math.min(4, theme.radius)
                             color: ListView.isCurrentItem ? theme.colors.selection : "transparent"
                             Accessible.role: Accessible.ListItem
@@ -1713,9 +1735,11 @@ ApplicationWindow {
 
                             ColumnLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                spacing: 0
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                anchors.topMargin: 8
+                                anchors.bottomMargin: 8
+                                spacing: 2
                                 Label {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignLeft
@@ -1727,12 +1751,19 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignLeft
+                                    Layout.fillHeight: true
                                     visible: hitRow.modelData.context !== ""
                                     textFormat: Text.StyledText
+                                    font.family: prose.font.family
+                                    font.pixelSize: Math.round(win.uiSize * 1.1)
+                                    lineHeight: 1.1
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 2
+                                    verticalAlignment: Text.AlignTop
                                     text: {
                                         const c = hitRow.modelData.context, at = hitRow.modelData.at, n = hitRow.modelData.length
-                                        return hitRow.escaped(c.slice(0, at)) + "<b>" + hitRow.escaped(c.slice(at, at + n)) + "</b>"
-                                               + hitRow.escaped(c.slice(at + n))
+                                        return hitRow.escaped(c.slice(0, at)) + "<b><font color=\"" + theme.accent + "\">"
+                                               + hitRow.escaped(c.slice(at, at + n)) + "</font></b>" + hitRow.escaped(c.slice(at + n))
                                     }
                                     elide: Text.ElideRight
                                 }
@@ -1850,11 +1881,14 @@ ApplicationWindow {
                     Label {
                         objectName: "where"
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 2
+                        // The time or page is what the footer is for, so it
+                        // has the most room, for "Less than a minute left in
+                        // chapter" between the panes.
+                        Layout.preferredWidth: 3
                         horizontalAlignment: Text.AlignRight
                         text: win.whereText()
                         color: win.muted
-                        elide: Text.ElideLeft
+                        elide: Text.ElideRight
                         // A click steps through what it shows, as P does.
                         MouseArea {
                             anchors.fill: parent
@@ -2471,7 +2505,7 @@ ApplicationWindow {
         }
         x: win.rightToLeft ? win.width - width : 0
         y: 0
-        width: Math.min(Math.round(win.uiSize * 23), win.width - 48)
+        width: Math.min(Math.round(win.uiSize * 20), win.width - 48)
         height: win.height
         modal: false
         dim: false
@@ -2588,7 +2622,8 @@ ApplicationWindow {
                             horizontalAlignment: Text.AlignLeft
                             text: chapter.modelData.title
                             font.bold: chapter.index === backend.tocIndex
-                            color: chapter.index === backend.tocIndex ? theme.accent : theme.foreground
+                            color: chapter.index === backend.tocIndex ? theme.accent
+                                   : chapter.modelData.front ? win.muted : theme.foreground
                             elide: Text.ElideRight
                         }
                         // A bookmark somewhere in this chapter.
@@ -2640,7 +2675,7 @@ ApplicationWindow {
         }
         x: win.rightToLeft ? 0 : win.width - width
         y: 0
-        width: Math.min(Math.round(win.uiSize * 23), win.width - 48)
+        width: Math.min(Math.round(win.uiSize * 20), win.width - 48)
         height: win.height
         modal: false
         dim: false
@@ -3256,5 +3291,37 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    // A theme switch fades from the old colors: a picture of the window just
+    // before the switch, laid over everything and faded out (see ThemeFade).
+    property string themeSnapshot: ""
+    onThemeSnapshotChanged: {
+        themeFade.source = themeSnapshot
+        themeFade.opacity = 1
+        themeFadeOut.restart()
+    }
+    Image {
+        id: themeFade
+        objectName: "themeFade"
+        // Over the window's content, not in the overlay with the popups,
+        // which Qt hides while no popup is open.
+        parent: win.contentItem.parent
+        anchors.fill: parent
+        z: 2000000
+        visible: opacity > 0 && source != ""
+        opacity: 0
+        cache: false
+        smooth: true
+    }
+    NumberAnimation {
+        id: themeFadeOut
+        target: themeFade
+        property: "opacity"
+        from: 1
+        to: 0
+        duration: 400
+        easing.type: Easing.InOutQuad
+        onFinished: themeFade.source = ""
     }
 }

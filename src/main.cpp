@@ -16,6 +16,7 @@
 #include "backend.h"
 #include "cli.h"
 #include "theme.h"
+#include "themefade.h"
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
@@ -77,6 +78,8 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
+        ThemeFade::install(engine, window, &theme);
 
     // `omaread open book.epub` opens it, as the launcher does with a file.
     if (!arguments.isEmpty())

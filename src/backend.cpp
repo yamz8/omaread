@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -297,11 +298,25 @@ void Backend::cancelPassword() {
     emit passwordChanged();
 }
 
+// A chapter a book names by its number alone, "I" or "12", is called
+// "Chapter I" where it's shown, as a printed book's heading does; the book's
+// own contents keep their words otherwise.
+static QString chapterTitle(const QString &title) {
+    static const QRegularExpression bare(QStringLiteral("^([IVXLCDM]+|[0-9]+)\\.?$"));
+    const QRegularExpressionMatch match = bare.match(title.trimmed());
+    return match.hasMatch() ? Backend::tr("Chapter %1").arg(match.captured(1)) : title;
+}
+
 QVariantList Backend::toc() const {
     QVariantList list;
     if (m_book)
         for (const TocEntry &entry : m_book->toc)
-            list << QVariantMap{{"title", entry.title}, {"section", entry.section}, {"depth", entry.depth}};
+            list << QVariantMap{{"title", entry.depth == 0 ? chapterTitle(entry.title) : entry.title},
+                                {"section", entry.section},
+                                {"depth", entry.depth},
+                                // Title pages and the like, which progress doesn't count.
+                                {"front", entry.section >= 0 && entry.section < m_book->reading.size()
+                                              && !m_book->reading[entry.section]}};
     return list;
 }
 
@@ -357,7 +372,7 @@ QString Backend::chapterLabel() const {
 }
 
 QString Backend::chapterLabelFor(int section) const {
-    return m_book ? m_book->chapterLabel(section) : QString();
+    return m_book ? chapterTitle(m_book->chapterLabel(section)) : QString();
 }
 
 int Backend::minutesLeftInChapter() const {
@@ -1194,20 +1209,23 @@ void Backend::goToHighlight(int index) {
     setTarget(mark.start);
 }
 
-void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &colors) const {
+void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &colors, const QVariantMap &inks) const {
     QTextDocument *text = document ? document->textDocument() : nullptr;
     if (!text || !m_book)
         return;
     // Painted with a mark of its own, so the old paint can be taken off
     // without touching the book's own formatting.
     constexpr int painted = QTextFormat::UserProperty + 10;
+    // And the words given an ink of their own over it, to take that off too.
+    constexpr int inked = QTextFormat::UserProperty + 11;
     // What is to be painted, and whether this document already shows it: the
     // paint changes the text, which the window answers by painting again.
     QString wanted;
     if (!m_library.isEmpty() && m_library.first().path == m_book->path)
         for (const Highlight &h : m_library.first().highlights)
             if (h.section == m_section)
-                wanted += QString("%1-%2-%3;").arg(h.start).arg(h.end).arg(colors.value(h.color).value<QColor>().name());
+                wanted += QString("%1-%2-%3-%4;").arg(h.start).arg(h.end).arg(colors.value(h.color).value<QColor>().name(),
+                                                                inks.value(h.color).value<QColor>().name());
     if (m_painting || (text->property("omareadPaint").toString() == wanted
                        && text->property("omareadRevision").toInt() == text->revision()))
         return;
@@ -1226,7 +1244,10 @@ void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &c
         fragment.setPosition(to, QTextCursor::KeepAnchor);
         QTextCharFormat format = fragment.charFormat();
         format.clearBackground();
+        if (format.boolProperty(inked))
+            format.clearForeground();
         format.clearProperty(painted);
+        format.clearProperty(inked);
         fragment.setCharFormat(format);
     }
     if (!m_library.isEmpty() && m_library.first().path == m_book->path) {
@@ -1240,6 +1261,10 @@ void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &c
             QTextCharFormat format;
             format.setBackground(colors.value(h.color).value<QColor>());
             format.setProperty(painted, true);
+            if (const QColor ink = inks.value(h.color).value<QColor>(); ink.isValid()) {
+                format.setForeground(ink);
+                format.setProperty(inked, true);
+            }
             range.mergeCharFormat(format);
         }
     }

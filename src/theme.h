@@ -49,6 +49,9 @@ public:
     static Palette readThemeColors(const QString &path);
 
 signals:
+    // Just before a new palette takes effect, while the window still shows
+    // the old one: the moment to keep a picture of it, to fade from.
+    void aboutToChange();
     void changed();
 
 private:
