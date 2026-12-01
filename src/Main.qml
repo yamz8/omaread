@@ -444,14 +444,9 @@ ApplicationWindow {
                                                        : ["chapter", "book", "page", "percent", "none"]
     readonly property string progressMode: progressModes.indexOf(backend.progressShows) >= 0 ? backend.progressShows
                                          : backend.paged ? "page" : "chapter"
-    function progressName(mode) {
-        return mode === "chapter" ? qsTr("Time left in chapter") : mode === "book" ? qsTr("Time left in book")
-             : mode === "page" ? qsTr("Page number") : mode === "percent" ? qsTr("Percent read") : qsTr("Progress hidden")
-    }
+    // The footer's corner says what it now shows, so there's no word for it besides.
     function nextProgress() {
-        const next = progressModes[(progressModes.indexOf(progressMode) + 1) % progressModes.length]
-        backend.progressShows = next
-        say(progressName(next))
+        backend.progressShows = progressModes[(progressModes.indexOf(progressMode) + 1) % progressModes.length]
     }
     function timeLeft(minutes, inBook) {
         if (minutes <= 1)
