@@ -1833,7 +1833,7 @@ ApplicationWindow {
                     }
                 }
 
-                RowLayout {
+                Item {
                     id: statusBar
                     // Out of the way of a panel over the bottom of the page.
                     visible: !settings.visible && !note.visible && !skim.visible
@@ -1845,15 +1845,28 @@ ApplicationWindow {
                     anchors.leftMargin: 16 + win.contentsInset
                     anchors.rightMargin: 16 + win.notebookInset
                     height: Math.round(win.uiSize * 2.3)
-                    spacing: 16
+
+                    // The middle of the text column, which the chapter's name sits
+                    // under, as the chapter's heading sits over it: the footer's
+                    // own middle moves away from it with the panes or a long
+                    // time left.
+                    readonly property real columnCenter: {
+                        void win.width; void win.contentsInset; void win.notebookInset
+                        void prose.x; void prose.width; void view.width; void statusBar.x; void statusBar.width
+                        const column = backend.paged ? view : prose
+                        return column.mapToItem(statusBar, column.width / 2, 0).x
+                    }
 
                     // As on a Kindle: where the reader is at the start of the
                     // line, the chapter in the middle, and no title, which the
-                    // window's own title already gives.
+                    // window's own title already gives. The menu ends the line,
+                    // as far from its end as the start is from its start.
                     Label {
+                        id: whereLabel
                         objectName: "where"
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 3
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, parent.width * 0.4)
                         // Explicit, so mirroring moves it to the right in a
                         // right-to-left language.
                         horizontalAlignment: Text.AlignLeft
@@ -1863,19 +1876,23 @@ ApplicationWindow {
                         // A click steps through what it shows, as P does.
                         MouseArea {
                             id: whereArea
-                            anchors.left: parent.left
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            width: Math.min(parent.contentWidth, parent.width)
+                            anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: win.nextProgress()
                         }
                     }
                     Label {
+                        id: chapterLabel
                         objectName: "chapter"
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
+                        // Under the column, kept clear of the corners.
+                        readonly property real startsAfter: win.rightToLeft ? menuButton.x + menuButton.width : whereLabel.x + whereLabel.width
+                        readonly property real endsBefore: win.rightToLeft ? whereLabel.x : menuButton.x
+                        readonly property real room: 2 * Math.max(0, Math.min(statusBar.columnCenter - startsAfter - 16,
+                                                                              endsBefore - 16 - statusBar.columnCenter))
+                        width: Math.min(implicitWidth, room)
+                        x: Math.round(statusBar.columnCenter - width / 2)
+                        anchors.verticalCenter: parent.verticalCenter
                         horizontalAlignment: Text.AlignHCenter
                         text: backend.chapterLabel
                         color: chapterArea.containsMouse ? theme.foreground : win.muted
@@ -1883,9 +1900,7 @@ ApplicationWindow {
                         // A click opens or closes the contents, as T does.
                         MouseArea {
                             id: chapterArea
-                            anchors.centerIn: parent
-                            width: Math.min(parent.contentWidth, parent.width)
-                            height: parent.height
+                            anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: contents.toggle()
@@ -1895,41 +1910,39 @@ ApplicationWindow {
                         }
                     }
                     // The menu: every action the keys reach, for the mouse, each
-                    // with its key beside it. As wide as the left, so the
-                    // chapter stays in the middle.
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 3
-                        Layout.fillHeight: true
-                        AbstractButton {
-                            id: menuButton
-                            objectName: "menuButton"
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.round(win.uiSize * 2)
-                            height: width
-                            hoverEnabled: true
-                            Accessible.name: qsTr("Menu")
-                            background: null
-                            contentItem: Item {
-                                Column {
-                                    anchors.centerIn: parent
-                                    spacing: 3
-                                    Repeater {
-                                        model: 3
-                                        Rectangle {
-                                            width: 14
-                                            height: 2
-                                            radius: 1
-                                            color: menuButton.hovered || footerMenu.visible ? theme.foreground : win.muted
-                                        }
+                    // with its key beside it. Its lines end where the line ends,
+                    // and the menu opens above them, its edge in line with theirs.
+                    AbstractButton {
+                        id: menuButton
+                        objectName: "menuButton"
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.round(win.uiSize * 2)
+                        height: width
+                        hoverEnabled: true
+                        Accessible.name: qsTr("Menu")
+                        background: null
+                        contentItem: Item {
+                            Column {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 3
+                                Repeater {
+                                    model: 3
+                                    Rectangle {
+                                        width: 14
+                                        height: 2
+                                        radius: 1
+                                        color: menuButton.hovered || footerMenu.visible ? theme.foreground : win.muted
                                     }
                                 }
                             }
-                            onClicked: footerMenu.visible ? footerMenu.close()
-                                       : footerMenu.popup(menuButton, win.rightToLeft ? 0 : menuButton.width - footerMenu.implicitWidth,
-                                                          -footerMenu.implicitHeight - 6)
                         }
+                        leftPadding: 0
+                        rightPadding: 0
+                        onClicked: footerMenu.visible ? footerMenu.close()
+                                   : footerMenu.popup(menuButton, win.rightToLeft ? 0 : menuButton.width - footerMenu.implicitWidth,
+                                                      -footerMenu.implicitHeight - 6)
                     }
                 }
             }

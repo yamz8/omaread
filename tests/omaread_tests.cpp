@@ -2234,10 +2234,20 @@ private slots:
         QVERIFY(chapter);
         QVERIFY(!chapter->property("text").toString().isEmpty());
         const auto onChapter = [&] { return chapter->mapToScene(QPointF(chapter->width() / 2, chapter->height() / 2)).toPoint(); };
+        // It sits under the middle of the text column, pane or no pane.
+        auto *text = item(window->contentItem(), "prose");
+        const auto centered = [&] {
+            const double a = chapter->mapToScene(QPointF(chapter->width() / 2, 0)).x();
+            const double b = text->mapToScene(QPointF(text->width() / 2, 0)).x();
+            return std::abs(a - b) <= 1;
+        };
+        QTRY_VERIFY(centered());
         QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
         QTRY_VERIFY(!contents->property("visible").toBool());
+        QTRY_VERIFY(centered());
         QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
         QTRY_VERIFY(contents->property("opened").toBool());
+        QTRY_VERIFY(centered());
         // The menu in the footer's corner reaches the same, by mouse.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!contents->property("visible").toBool());
