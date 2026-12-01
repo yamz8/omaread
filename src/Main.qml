@@ -1574,6 +1574,7 @@ ApplicationWindow {
 
                         // A ribbon on a bookmarked page, as on a book's corner.
                         Canvas {
+                            id: ribbon
                             objectName: "bookmarkRibbon"
                             anchors.top: parent.top
                             anchors.right: parent.right
@@ -1596,7 +1597,7 @@ ApplicationWindow {
                             }
                             Connections {
                                 target: theme
-                                function onChanged() { parent.requestPaint() }
+                                function onChanged() { ribbon.requestPaint() }
                             }
                         }
 
