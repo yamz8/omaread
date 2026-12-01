@@ -367,8 +367,17 @@ double Backend::progress() const {
     return std::clamp(double(m_book->wordsBefore(m_section, m_position)) / total, 0.0, 1.0);
 }
 
+// The footer's: a chapter named and numbered, "I: Loomings", gives only its
+// name, which then sits under the same name in the heading above; the
+// number is in that heading and in the contents.
 QString Backend::chapterLabel() const {
-    return chapterLabelFor(m_section);
+    QString label = chapterLabelFor(m_section);
+    static const QRegularExpression numbered(QStringLiteral("^(?:[IVXLCDM]+|[0-9]+)[.:]\\s+(\\S.*)$"));
+    const qsizetype last = label.lastIndexOf(QStringLiteral("  ·  "));
+    const qsizetype start = last < 0 ? 0 : last + 5;
+    if (const QRegularExpressionMatch match = numbered.match(label.mid(start)); match.hasMatch())
+        label = label.left(start) + match.captured(1);
+    return label;
 }
 
 QString Backend::chapterLabelFor(int section) const {

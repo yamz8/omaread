@@ -1499,10 +1499,16 @@ private slots:
         QTemporaryDir dir, files;
         FakePicker picker;
         Backend backend(dir.path() + "/state", &picker);
-        backend.openFile(writeText(files.filePath("numbers.md"), "# I\n\nThe first.\n\n# II.\n\nThe second.\n\n# Coda\n\nThe end.\n"));
+        backend.openFile(writeText(files.filePath("numbers.md"),
+                                   "# I\n\nThe first.\n\n# II.\n\nThe second.\n\n# Coda\n\nThe end.\n\n# IV: The Fourth\n\nLast.\n"));
         QTRY_VERIFY(backend.isOpen());
         const QVariantList toc = backend.toc();
-        QCOMPARE(toc.size(), 3);
+        QCOMPARE(toc.size(), 4);
+        // Named as well as numbered: the footer gives the name alone, the
+        // contents both.
+        QCOMPARE(toc[3].toMap().value("title").toString(), QString("IV: The Fourth"));
+        backend.goTo(toc[3].toMap().value("section").toInt());
+        QTRY_COMPARE(backend.chapterLabel(), QString("The Fourth"));
         QCOMPARE(toc[0].toMap().value("title").toString(), QString("Chapter I"));
         QCOMPARE(toc[1].toMap().value("title").toString(), QString("Chapter II"));
         QCOMPARE(toc[2].toMap().value("title").toString(), QString("Coda"));
