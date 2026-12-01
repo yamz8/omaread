@@ -1583,7 +1583,7 @@ ApplicationWindow {
                                 Timer {
                                     id: notePeek
                                     property string link: ""
-                                    interval: 350
+                                    interval: 120
                                     onTriggered: if (prose.hoveredLink === link && !win.busy) win.openLink(link, true)
                                 }
                                 Timer {
@@ -2558,7 +2558,7 @@ ApplicationWindow {
         }
         // A click on a peeked number keeps it.
         function keep() { peek = false; notePanel.forceActiveFocus() }
-        width: Math.min(prose.width, 560, win.width - 32)
+        width: Math.min(prose.width, Math.round(win.uiSize * 30), win.width - 32)
         x: anchored ? Math.round(Math.max(16, Math.min(win.width - width - 16, anchorX - width / 2)))
                     : Math.round((win.width - width) / 2)
         y: !anchored ? win.height - height - 8
@@ -2567,7 +2567,7 @@ ApplicationWindow {
         dim: false
         focus: !peek
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        padding: 16
+        padding: 12
         background: Item {
             // A shade apart from the page: lighter on a dark theme, darker on a light one.
             Rectangle {
@@ -2618,7 +2618,7 @@ ApplicationWindow {
                 id: noteColumn
                 anchors.left: parent.left
                 anchors.right: parent.right
-                spacing: 12
+                spacing: 4
 
                 Flickable {
                     id: noteView
@@ -2639,14 +2639,15 @@ ApplicationWindow {
                         selectByMouse: true
                         activeFocusOnPress: false
                         wrapMode: TextEdit.Wrap
-                        font.pixelSize: Math.round(win.readingSize * 0.9)
+                        font.pixelSize: Math.round(win.readingSize * 0.82)
                         font.family: prose.font.family
                         color: theme.foreground
                         selectionColor: theme.accent
                         selectedTextColor: theme.accentForeground
                         onTextChanged: {
                             backend.loadImages(textDocument)
-                            backend.typeset(textDocument, win.lineHeight, 0, false)
+                            // Set closer than the page, as a note is.
+                            backend.typeset(textDocument, 1.0, 0, false)
                         }
                         onLinkActivated: link => { note.close(); win.openLink(link) }
                         HoverHandler {
@@ -2654,20 +2655,20 @@ ApplicationWindow {
                         }
                     }
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Esc to close")
-                        color: win.muted
-                        font.pixelSize: Math.round(win.uiSize * 6 / 7)
-                        elide: Text.ElideRight
-                    }
-                    Button {
-                        objectName: "goToNote"
-                        text: qsTr("Go to note")
-                        flat: true
-                        Material.roundedScale: theme.radius
+                // A quiet link to the note itself, in the corner.
+                Label {
+                    objectName: "goToNote"
+                    Layout.alignment: Qt.AlignRight
+                    text: qsTr("Go to note")
+                    color: goToNoteArea.containsMouse ? theme.foreground : theme.accent
+                    font.pixelSize: Math.round(win.uiSize * 6 / 7)
+                    font.underline: goToNoteArea.containsMouse
+                    MouseArea {
+                        id: goToNoteArea
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
                         onClicked: note.go()
                     }
                 }
