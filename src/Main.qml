@@ -1895,10 +1895,18 @@ ApplicationWindow {
                             ToolTip.text: qsTr("Contents  (T)")
                         }
                     }
-                    // As wide as the left, so the chapter stays in the middle.
-                    Item {
+                    // The share of the book read, as a Kindle's corner shows it;
+                    // empty when the start of the line already says it, or the
+                    // reader has hidden progress. As wide as the left, so the
+                    // chapter stays in the middle.
+                    Label {
+                        objectName: "percentRead"
                         Layout.fillWidth: true
                         Layout.preferredWidth: 3
+                        horizontalAlignment: Text.AlignRight
+                        text: win.progressMode === "percent" || win.progressMode === "none" ? "" : win.percent(backend.progress)
+                        color: win.muted
+                        elide: Text.ElideLeft
                     }
                 }
             }

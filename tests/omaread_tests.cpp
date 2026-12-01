@@ -2158,9 +2158,15 @@ private slots:
         QTRY_VERIFY(backend.pageCount() > 0);
         const QStringList shown = {"10 min left in book", "Page 1 of " + QString::number(backend.pageCount()), "0%", "",
                                    "10 min left in chapter"};
+        // The corner gives the share read, unless the start already does or
+        // progress is hidden.
+        auto *percentRead = item(window->contentItem(), "percentRead");
+        QVERIFY(percentRead);
+        QCOMPARE(percentRead->property("text").toString(), QString("0%"));
         for (const QString &text : shown) {
             QTest::keyClick(window, Qt::Key_P);
             QCOMPARE(where->property("text").toString(), text);
+            QCOMPARE(percentRead->property("text").toString(), text == "0%" || text.isEmpty() ? QString() : QString("0%"));
         }
 
         // Space pages down a screen within the chapter, then on to the next.
