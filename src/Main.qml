@@ -1323,7 +1323,7 @@ ApplicationWindow {
                 Item {
                     id: turnArea
                     anchors.fill: parent
-                    anchors.bottomMargin: statusBar.height + statusBar.lift + (findBar.visible ? findBar.height : 0)
+                    anchors.bottomMargin: statusBar.height + (findBar.visible ? findBar.height : 0)
                     clip: win.turnKind !== ""
 
                     Item {
@@ -1844,10 +1844,6 @@ ApplicationWindow {
                     // mirroring swaps the two sides with them.
                     anchors.leftMargin: 16 + win.contentsInset
                     anchors.rightMargin: 16 + win.notebookInset
-                    // Lifted so the menu's lines end as far above the window's
-                    // bottom as they do from its side.
-                    anchors.bottomMargin: lift
-                    readonly property int lift: Math.max(0, 16 - Math.round((height - 12) / 2))
                     height: Math.round(win.uiSize * 2.3)
 
                     // The middle of the text column, which the chapter's name sits
