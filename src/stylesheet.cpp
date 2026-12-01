@@ -532,6 +532,7 @@ public:
         for (const auto &child : body->children)
             if (auto styled = build(child.get(), root)) {
                 moveMargins(styled.get());
+                tightenHeadings(styled.get(), false);
                 write(styled.get(), &out);
                 if (notes)
                     collectNotes(styled.get(), notes);
@@ -820,6 +821,20 @@ private:
         }
         for (auto &child : styled->children)
             moveMargins(child.get());
+    }
+
+    // A heading keeps at most a line and a half beneath it: the three a
+    // book's stylesheet often gives leave a chapter's heading floating at the
+    // top of the page, apart from the text it opens.
+    static void tightenHeadings(Styled *styled, bool inHeading) {
+        if (!styled->node)
+            return;
+        static const QStringList headings = {"h1", "h2", "h3", "h4", "h5", "h6", "hgroup"};
+        inHeading = inHeading || headings.contains(styled->node->tag);
+        if (inHeading && styled->bottom)
+            styled->bottom = std::min(*styled->bottom, 1.5);
+        for (auto &child : styled->children)
+            tightenHeadings(child.get(), inHeading);
     }
 
     // A footnote or endnote, as EPUB 3 marks them, or as ARIA's roles do.

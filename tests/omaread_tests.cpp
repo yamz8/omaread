@@ -498,6 +498,24 @@ private slots:
         QVERIFY(Book::fitImages(one, 500).contains("width=\"500\" height=\"125\""));
     }
 
+    void headingsKeepTheirTextClose() {
+        // Standard Ebooks gives a chapter's heading three lines beneath it,
+        // which left it floating at the top of the page: at most one and a
+        // half are kept, however the margin reaches the heading's last line.
+        const auto sheet = Styling::Sheet::parse("hgroup { margin: 3em 0; text-align: center; }\n"
+                                                 "h3 { margin: 2em 0 4em; }\n"
+                                                 "p { margin: 0; }\n");
+        const QByteArray xhtml = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>"
+                                 "<hgroup><h2>I</h2><p>Loomings</p></hgroup><p>Call me Ishmael.</p>"
+                                 "<h3>A part</h3><p>More.</p></body></html>";
+        const QString html = Styling::apply(xhtml, {&sheet});
+        QVERIFY2(html.contains("margin-bottom: 1.5qe\">Loomings</p>"), qPrintable(html));
+        QVERIFY2(html.contains("margin-top: 3qe"), qPrintable(html));
+        QVERIFY2(html.contains("margin-top: 2qe; margin-bottom: 1.5qe\">A part</h3>"), qPrintable(html));
+        QVERIFY(!html.contains("margin-bottom: 3qe"));
+        QVERIFY(!html.contains("margin-bottom: 4qe"));
+    }
+
     void booksKeepTheirOwnStyling() {
         const auto sheet = Styling::Sheet::parse("\n"
             "            @charset \"utf-8\";\n"
