@@ -66,7 +66,7 @@ ApplicationWindow {
     readonly property bool busy: help.opened || contents.visible || notebook.visible || skim.visible || passwordDialog.opened
                                  // From the moment it appears, not once its opening animation ends,
                                  // or a key pressed right after S turns the page behind it.
-                                 || settings.visible || note.visible || selectionBar.visible || noteEditor.visible
+                                 || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
                                  || lookup.visible || footerMenu.visible
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
@@ -475,10 +475,10 @@ ApplicationWindow {
 
     // A note opens in place; any other link in the book is followed, and a
     // link out of it opens in the browser.
-    function openLink(link) {
+    function openLink(link, peek) {
         const html = backend.note(link)
         if (html !== "")
-            note.show(html, link)
+            note.show(html, link, peek === true)
         else if (backend.followLink(link))
             hintBack()
         else
@@ -1568,6 +1568,29 @@ ApplicationWindow {
                                     function onChanged() { win.paintHighlights() }
                                 }
                                 onLinkActivated: link => win.openLink(link)
+                                // Resting on a note's number shows the note there,
+                                // for as long as the pointer stays on it or the note.
+                                onLinkHovered: link => {
+                                    if (link !== "" && backend.note(link) !== "" && !note.visible) {
+                                        notePeek.link = link
+                                        notePeek.restart()
+                                    } else if (link === "") {
+                                        notePeek.stop()
+                                        if (note.visible && note.peek)
+                                            noteUnpeek.restart()
+                                    }
+                                }
+                                Timer {
+                                    id: notePeek
+                                    property string link: ""
+                                    interval: 350
+                                    onTriggered: if (prose.hoveredLink === link && !win.busy) win.openLink(link, true)
+                                }
+                                Timer {
+                                    id: noteUnpeek
+                                    interval: 250
+                                    onTriggered: if (note.peek && !note.hovered && prose.hoveredLink === "") note.close()
+                                }
 
                                 HoverHandler {
                                     cursorShape: prose.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
@@ -1836,7 +1859,7 @@ ApplicationWindow {
                 Item {
                     id: statusBar
                     // Out of the way of a panel over the bottom of the page.
-                    visible: !settings.visible && !note.visible && !skim.visible
+                    visible: !settings.visible && !skim.visible
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
@@ -2488,38 +2511,96 @@ ApplicationWindow {
         }
     }
 
-    // A footnote or endnote, shown over the bottom of the page where its
-    // number was chosen, so reading never leaves the page. Enter goes to the
-    // note itself; Escape or a click outside closes it.
+    // A footnote or endnote, shown in a card at its number, so reading never
+    // leaves the line: above the number, or below it near the top of the
+    // page, pointing to it, a shade apart from the page. Resting the pointer
+    // on the number peeks at it; a click, or Enter on a number chosen with
+    // Tab, keeps it until Escape or a click elsewhere. Enter goes to the note
+    // itself.
     Popup {
         id: note
         objectName: "note"
         property string html: ""
         property string link: ""
-        function show(text, at) {
+        // Shown while the pointer rests on the number, rather than chosen.
+        property bool peek: false
+        readonly property bool hovered: noteHover.hovered
+        // Where the number is, in the window: its middle, top and bottom.
+        property real anchorX: -1
+        property real anchorTop: 0
+        property real anchorBottom: 0
+        readonly property bool anchored: anchorX >= 0
+        readonly property bool below: anchored && anchorTop - height - 12 < 8
+        function show(text, at, peeking) {
             html = text
             link = at
-            open()
+            peek = peeking === true
+            anchorX = -1
+            const found = win.linksOnScreen().filter(l => l.href === at)
+            if (found.length > 0) {
+                const first = prose.positionToRectangle(found[0].start)
+                const last = prose.positionToRectangle(Math.max(found[0].start, found[0].end - 1))
+                const top = prose.mapToItem(Overlay.overlay, first.x, first.y)
+                const end = prose.mapToItem(Overlay.overlay, last.x + last.width, last.y + last.height)
+                anchorX = (top.x + Math.max(end.x, top.x + 6)) / 2
+                anchorTop = top.y
+                anchorBottom = end.y
+            }
+            if (!visible)
+                open()
+            else if (!peek)
+                keep()
         }
         function go() {
             close()
             if (backend.followLink(link))
                 win.hintBack()
         }
-        x: Math.round((win.width - width) / 2)
-        y: win.height - height - 8
-        width: Math.min(680, win.width - 32)
+        // A click on a peeked number keeps it.
+        function keep() { peek = false; notePanel.forceActiveFocus() }
+        width: Math.min(prose.width, 560, win.width - 32)
+        x: anchored ? Math.round(Math.max(16, Math.min(win.width - width - 16, anchorX - width / 2)))
+                    : Math.round((win.width - width) / 2)
+        y: !anchored ? win.height - height - 8
+           : below ? Math.round(anchorBottom + 12) : Math.round(anchorTop - height - 12)
         modal: false
         dim: false
-        focus: true
+        focus: !peek
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        padding: 20
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.radius
+        padding: 16
+        background: Item {
+            // A shade apart from the page: lighter on a dark theme, darker on a light one.
+            Rectangle {
+                id: noteCard
+                anchors.fill: parent
+                color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.07))
+                border.color: theme.colors.selection
+                radius: theme.radius
+            }
+            // The point toward the number, on the edge that faces it.
+            Rectangle {
+                visible: note.anchored
+                width: 12
+                height: 12
+                rotation: 45
+                color: noteCard.color
+                border.color: noteCard.border.color
+                x: Math.round(Math.max(12, Math.min(note.width - 24, note.anchorX - note.x - 6)))
+                y: note.below ? -6 : note.height - 6
+                z: -1
+            }
+            // Over the point's inner half, so only its outer edges show.
+            Rectangle {
+                visible: note.anchored
+                width: 20
+                height: 7
+                color: noteCard.color
+                x: Math.round(Math.max(12, Math.min(note.width - 24, note.anchorX - note.x - 6))) - 4
+                y: note.below ? 0 : note.height - 7
+            }
+            HoverHandler { id: noteHover; onHoveredChanged: if (!hovered && note.peek) noteUnpeek.restart() }
         }
-        onAboutToShow: { noteView.contentY = 0; notePanel.forceActiveFocus() }
+        onAboutToShow: { noteView.contentY = 0; if (!peek) notePanel.forceActiveFocus() }
 
         FocusScope {
             id: notePanel

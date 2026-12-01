@@ -2068,6 +2068,18 @@ private slots:
         QTRY_VERIFY(note->property("visible").toBool());
         QVERIFY(note->property("html").toString().contains("emancipation"));
         QCOMPARE(backend.section(), 0);
+        // In a card at the number, not over the page's foot: just above it,
+        // or below it near the top, and over it from side to side.
+        QVERIFY(note->property("anchored").toBool());
+        {
+            const double y = note->property("y").toDouble(), h = note->property("height").toDouble();
+            const double x = note->property("x").toDouble(), w = note->property("width").toDouble();
+            const double top = note->property("anchorTop").toDouble(), bottom = note->property("anchorBottom").toDouble();
+            const double at = note->property("anchorX").toDouble();
+            QTRY_VERIFY(note->property("below").toBool() ? std::abs(y - bottom - 12) < 2 : std::abs(y + h + 12 - top) < 2);
+            QVERIFY(x <= at && at <= x + w);
+        }
+        QVERIFY(!note->property("peek").toBool());
         if (!qEnvironmentVariableIsEmpty("OMAREAD_GRAB")) {
             QTest::qWait(400);
             window->grabWindow().save(qEnvironmentVariable("OMAREAD_GRAB"));
@@ -2091,8 +2103,27 @@ private slots:
         QCOMPARE(prose->property("selectedText").toString(), QString("1"));
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(note->property("visible").toBool());
+        QVERIFY(note->property("anchored").toBool());
         QCOMPARE(backend.section(), 0);
         QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!note->property("visible").toBool());
+
+        // Resting the pointer on the number peeks at the note, without taking
+        // the keys; moving away closes it.
+        QVariantList links;
+        QMetaObject::invokeMethod(&backend, "linksIn", Q_RETURN_ARG(QVariantList, links),
+                                  Q_ARG(QQuickTextDocument *, prose->property("textDocument").value<QQuickTextDocument *>()));
+        QVERIFY(!links.isEmpty());
+        QRectF number;
+        QMetaObject::invokeMethod(prose, "positionToRectangle", Q_RETURN_ARG(QRectF, number),
+                                  Q_ARG(int, links[0].toMap().value("start").toInt()));
+        const QPoint onNumber = prose->mapToScene(number.center() + QPointF(2, 0)).toPoint();
+        QTest::mouseMove(window, onNumber - QPoint(0, 40));
+        QTest::mouseMove(window, onNumber);
+        QTRY_VERIFY(note->property("visible").toBool());
+        QVERIFY(note->property("peek").toBool());
+        QVERIFY(!window->property("busy").toBool());
+        QTest::mouseMove(window, onNumber + QPoint(0, 200));
         QTRY_VERIFY(!note->property("visible").toBool());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
