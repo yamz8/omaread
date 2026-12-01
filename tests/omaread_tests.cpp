@@ -2342,42 +2342,26 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!notebook->property("visible").toBool());
         window->setWidth(wide);
-        // The chapter's name, in the middle of the footer, closes and opens it by mouse.
+        // The chapter's name, at the start of the footer, closes and opens it by mouse.
         auto *chapter = item(window->contentItem(), "chapter");
         QVERIFY(chapter);
         QVERIFY(!chapter->property("text").toString().isEmpty());
         const auto onChapter = [&] { return chapter->mapToScene(QPointF(chapter->width() / 2, chapter->height() / 2)).toPoint(); };
-        // It sits under the middle of the text column, pane or no pane.
-        auto *text = item(window->contentItem(), "prose");
-        const auto centered = [&] {
-            const double a = chapter->mapToScene(QPointF(chapter->width() / 2, 0)).x();
-            const double b = text->mapToScene(QPointF(text->width() / 2, 0)).x();
-            return std::abs(a - b) <= 1;
+        // It starts the footer's line, as far in as the time left ends it.
+        auto *corner = item(window->contentItem(), "where");
+        const auto aligned = [&] {
+            auto *bar = chapter->parentItem();
+            const double start = chapter->mapToItem(bar, QPointF(0, 0)).x();
+            const double end = bar->width() - corner->mapToItem(bar, QPointF(corner->width(), 0)).x();
+            return std::abs(start) <= 1 && std::abs(end) <= 1;
         };
-        QTRY_VERIFY(centered());
+        QTRY_VERIFY(aligned());
         QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
         QTRY_VERIFY(!contents->property("visible").toBool());
-        QTRY_VERIFY(centered());
+        QTRY_VERIFY(aligned());
         QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
         QTRY_VERIFY(contents->property("opened").toBool());
-        QTRY_VERIFY(centered());
-        // The menu in the footer's corner reaches the same, by mouse.
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!contents->property("visible").toBool());
-        auto *menuButton = item(window->contentItem(), "menuButton");
-        QVERIFY(menuButton);
-        QTest::mouseClick(window, Qt::LeftButton, {},
-                          menuButton->mapToScene(QPointF(menuButton->width() / 2, menuButton->height() / 2)).toPoint());
-        QObject *menu = window->findChild<QObject *>("footerMenu");
-        QVERIFY(menu);
-        QTRY_VERIFY(menu->property("opened").toBool());
-        QQuickItem *first = nullptr;
-        QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, first), Q_ARG(int, 0));
-        QVERIFY(first);
-        QCOMPARE(first->property("text").toString(), QString("Contents"));
-        QTest::mouseClick(window, Qt::LeftButton, {}, first->mapToScene(QPointF(first->width() / 2, first->height() / 2)).toPoint());
-        QTRY_VERIFY(!menu->property("visible").toBool());
-        QTRY_VERIFY(contents->property("opened").toBool());
+        QTRY_VERIFY(aligned());
         // Escape closes it, gives the page its keys back, and is remembered.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!contents->property("visible").toBool());
