@@ -1910,8 +1910,7 @@ ApplicationWindow {
                         }
                     }
                     // The menu: every action the keys reach, for the mouse, each
-                    // with its key beside it. Its lines end where the line ends,
-                    // and the menu opens above them, its edge in line with theirs.
+                    // with its key beside it. Its lines end where the line ends.
                     AbstractButton {
                         id: menuButton
                         objectName: "menuButton"
@@ -1923,6 +1922,8 @@ ApplicationWindow {
                         Accessible.name: qsTr("Menu")
                         background: null
                         contentItem: Item {
+                            // The open menu stands in its place.
+                            opacity: footerMenu.visible ? 0 : 1
                             Column {
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
@@ -1940,9 +1941,17 @@ ApplicationWindow {
                         }
                         leftPadding: 0
                         rightPadding: 0
-                        onClicked: footerMenu.visible ? footerMenu.close()
-                                   : footerMenu.popup(menuButton, win.rightToLeft ? 0 : menuButton.width - footerMenu.implicitWidth,
-                                                      -footerMenu.implicitHeight - 6)
+                        // The menu fills the corner as far from the bottom as from
+                        // the side, its edge in line with the icon's.
+                        onClicked: {
+                            if (footerMenu.visible) {
+                                footerMenu.close()
+                                return
+                            }
+                            const at = menuButton.mapToItem(null, 0, 0)
+                            footerMenu.popup(win.rightToLeft ? at.x : at.x + menuButton.width - footerMenu.implicitWidth,
+                                             win.height - 16 - footerMenu.implicitHeight)
+                        }
                     }
                 }
             }
