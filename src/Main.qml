@@ -44,6 +44,11 @@ ApplicationWindow {
         return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
     }
     readonly property int uiSize: font.pixelSize
+    // What a dialog dims the window with: darker, never Material's own wash,
+    // which a popup outside the window's Material theme paints pale gray.
+    readonly property Component dimmer: Component {
+        Rectangle { color: Qt.rgba(0, 0, 0, theme.light ? 0.3 : 0.55) }
+    }
     // The reading text, as a multiple of the desktop's text size.
     readonly property int readingSize: Math.round(theme.textSize * backend.textScale)
     // The reading settings, as the text view uses them. The spacing is a
@@ -716,7 +721,7 @@ ApplicationWindow {
     readonly property var highlightInks: ({ yellow: highlightInk("yellow"), green: highlightInk("green"),
                                             blue: highlightInk("blue"), pink: highlightInk("pink") })
     property string lastHighlightColor: "yellow"
-    function paintHighlights() { backend.paintHighlights(prose.textDocument, highlightPaint, highlightText) }
+    function paintHighlights() { backend.paintHighlights(prose.textDocument, highlightPaint, highlightText, theme.accent) }
     // A selection made with the mouse, or a highlight clicked: the bar offers
     // what can be done with it.
     function showSelectionBar(existing) {
@@ -2073,6 +2078,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         width: Math.min(560, win.width - 64)
         modal: true
+        Overlay.modal: win.dimmer
         focus: true
         padding: 20
         background: Rectangle {
@@ -3128,6 +3134,7 @@ ApplicationWindow {
         objectName: "passwordDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
+        Overlay.modal: win.dimmer
         title: qsTr("Password")
         Material.roundedScale: theme.radius
         background: Rectangle {
@@ -3177,6 +3184,7 @@ ApplicationWindow {
         objectName: "help"
         anchors.centerIn: Overlay.overlay
         modal: true
+        Overlay.modal: win.dimmer
         focus: true
         padding: 24
         background: Rectangle {

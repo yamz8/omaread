@@ -1209,7 +1209,8 @@ void Backend::goToHighlight(int index) {
     setTarget(mark.start);
 }
 
-void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &colors, const QVariantMap &inks) const {
+void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &colors, const QVariantMap &inks,
+                              const QColor &link) const {
     QTextDocument *text = document ? document->textDocument() : nullptr;
     if (!text || !m_book)
         return;
@@ -1220,7 +1221,7 @@ void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &c
     constexpr int inked = QTextFormat::UserProperty + 11;
     // What is to be painted, and whether this document already shows it: the
     // paint changes the text, which the window answers by painting again.
-    QString wanted;
+    QString wanted = link.name() + ";";
     if (!m_library.isEmpty() && m_library.first().path == m_book->path)
         for (const Highlight &h : m_library.first().highlights)
             if (h.section == m_section)
@@ -1249,6 +1250,28 @@ void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &c
         format.clearProperty(painted);
         format.clearProperty(inked);
         fragment.setCharFormat(format);
+    }
+    // Links first, so a highlight's ink over one wins.
+    if (link.isValid()) {
+        QList<std::pair<int, int>> links;
+        for (QTextBlock block = text->begin(); block.isValid(); block = block.next())
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const QTextCharFormat format = it.fragment().charFormat();
+                // By the address: Qt marks only the first fragment of a
+                // link split by its parse as an anchor.
+                if (!format.anchorHref().isEmpty())
+                    links << std::pair{it.fragment().position(), it.fragment().position() + it.fragment().length()};
+            }
+        for (const auto &[from, to] : links) {
+            QTextCursor range(text);
+            range.setPosition(from);
+            range.setPosition(to, QTextCursor::KeepAnchor);
+            QTextCharFormat format;
+            format.setForeground(link);
+            format.setProperty(painted, true);
+            format.setProperty(inked, true);
+            range.mergeCharFormat(format);
+        }
     }
     if (!m_library.isEmpty() && m_library.first().path == m_book->path) {
         const int length = text->characterCount() - 1;

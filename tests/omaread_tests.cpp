@@ -2027,6 +2027,17 @@ private slots:
         // Choosing the note's number shows the note and stays on the page.
         auto *prose = item(window->contentItem(), "prose");
         QVERIFY(prose);
+        // The number is in the theme's accent, every part of it.
+        auto *document = prose->property("textDocument").value<QQuickTextDocument *>()->textDocument();
+        const auto linkColors = [&] {
+            QSet<QRgb> colors;
+            for (QTextBlock block = document->begin(); block.isValid(); block = block.next())
+                for (auto it = block.begin(); !it.atEnd(); ++it)
+                    if (!it.fragment().charFormat().anchorHref().isEmpty())
+                        colors << it.fragment().charFormat().foreground().color().rgb();
+            return colors;
+        };
+        QTRY_COMPARE(linkColors(), QSet<QRgb>{theme.accent().rgb()});
         QMetaObject::invokeMethod(prose, "linkActivated", Q_ARG(QString, "omaread:1#note-1"));
         QObject *note = window->findChild<QObject *>("note");
         QVERIFY(note);

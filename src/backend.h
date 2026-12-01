@@ -301,8 +301,10 @@ public:
     Q_INVOKABLE void removeHighlight(int index);
     Q_INVOKABLE void goToHighlight(int index);
     // Draws this section's highlights in a chapter's text, colors by name.
+    // Also gives the links and note numbers the link color, Qt's own being a
+    // dark blue that disappears on a dark theme.
     Q_INVOKABLE void paintHighlights(QQuickTextDocument *document, const QVariantMap &colors,
-                                     const QVariantMap &inks = {}) const;
+                                     const QVariantMap &inks = {}, const QColor &link = {}) const;
     // The open book's highlights and notes as Markdown, copied to the clipboard.
     Q_INVOKABLE void copyNotes();
     // Looks a word up in a dictionary installed here, sdcv's or dictd's; the
