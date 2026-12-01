@@ -1837,7 +1837,7 @@ ApplicationWindow {
                 RowLayout {
                     id: statusBar
                     // Out of the way of a panel over the bottom of the page.
-                    visible: !settings.visible && !note.visible && !skim.visible
+                    visible: !note.visible && !skim.visible
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
@@ -2234,16 +2234,17 @@ ApplicationWindow {
         }
     }
 
-    // How a flowing book's text is set. It sits at the bottom without dimming
-    // the page, so each change shows on the text behind it. Up and Down choose
-    // a setting, Left and Right change it, and S or Escape close it.
+    // How a flowing book's text is set. It sits in the top corner at the end
+    // of a line, beside the column as Kindle's Aa settings are, and beside the
+    // notebook if it's open, without dimming the page, so each change shows on
+    // the text itself. Up and Down choose a setting, Left and Right change it,
+    // and S or Escape close it.
     Popup {
         id: settings
         objectName: "settings"
-        x: Math.round((win.width - width) / 2)
-        // Over the footer, so no half-line peeks out beneath it.
-        y: win.height - height - 8
-        width: Math.min(620, win.width - 32)
+        x: win.rightToLeft ? 16 + win.notebookInset : win.width - width - 16 - win.notebookInset
+        y: 16
+        width: Math.min(Math.round(win.uiSize * 30), win.width - 32)
         modal: false
         dim: false
         focus: true
