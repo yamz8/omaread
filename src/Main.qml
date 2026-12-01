@@ -1619,7 +1619,8 @@ ApplicationWindow {
                                 }
                                 Timer {
                                     id: noteUnpeek
-                                    interval: 250
+                                    // Time to cross from the words to the card.
+                                    interval: 400
                                     onTriggered: if (note.peek && !note.hovered && prose.hoveredLink === ""
                                                      && (note.highlight < 0 || win.hoveredNote !== note.highlight)) note.close()
                                 }
@@ -2586,7 +2587,9 @@ ApplicationWindow {
         property int highlight: -1
         // Shown while the pointer rests on the number, rather than chosen.
         property bool peek: false
-        readonly property bool hovered: noteHover.hovered
+        // Anywhere on the card: its edges, or the note and link inside them,
+        // which take the pointer from the edges' handler.
+        readonly property bool hovered: noteHover.hovered || notePanelHover.hovered
         // Where the number is, in the window: its middle, top and bottom.
         property real anchorX: -1
         property real anchorTop: 0
@@ -2690,12 +2693,13 @@ ApplicationWindow {
                 x: Math.round(Math.max(12, Math.min(note.width - 24, note.anchorX - note.x - 6))) - 4
                 y: note.below ? 0 : note.height - 7
             }
-            HoverHandler { id: noteHover; onHoveredChanged: if (!hovered && note.peek) noteUnpeek.restart() }
+            HoverHandler { id: noteHover; onHoveredChanged: if (!note.hovered && note.peek) noteUnpeek.restart() }
         }
         onAboutToShow: { noteView.contentY = 0; if (!peek) notePanel.forceActiveFocus() }
 
         FocusScope {
             id: notePanel
+            HoverHandler { id: notePanelHover; onHoveredChanged: if (!note.hovered && note.peek) noteUnpeek.restart() }
             implicitWidth: noteColumn.implicitWidth
             implicitHeight: noteColumn.implicitHeight
             anchors.fill: parent

@@ -1906,7 +1906,14 @@ private slots:
         QTRY_VERIFY(edit->isVisible() && edit->width() > 0);
         QCOMPARE(edit->property("text").toString(), QString("Edit"));
         const QPoint onEdit = edit->mapToScene(QPointF(edit->width() / 2, edit->height() / 2)).toPoint();
-        QTest::mouseMove(window, onEdit);
+        // As a hand moves there: across the page between the words and the
+        // card, a step every 30 ms, for most of a second.
+        for (int step = 1; step <= 25; ++step) {
+            QTest::mouseMove(window, click + (onEdit - click) * step / 25);
+            QTest::qWait(30);
+        }
+        QTest::qWait(500);
+        QVERIFY(note->property("visible").toBool());
         QTest::mouseClick(window, Qt::LeftButton, {}, onEdit);
         QObject *editor = window->findChild<QObject *>("noteEditor");
         QTRY_VERIFY(editor->property("visible").toBool());
@@ -2162,6 +2169,29 @@ private slots:
         QVERIFY(!window->property("busy").toBool());
         QTest::mouseMove(window, onNumber + QPoint(0, 200));
         QTRY_VERIFY(!note->property("visible").toBool());
+        // Moving to the card as a hand does, over the note's text to its
+        // link, keeps it, and the link goes to the note.
+        QTest::mouseMove(window, onNumber);
+        QTRY_VERIFY(note->property("visible").toBool());
+        auto *go = item(window->contentItem(), "goToNote");
+        QTRY_VERIFY(go && go->isVisible() && go->width() > 0);
+        QCOMPARE(go->property("text").toString(), QString("Go to note"));
+        auto *noteBody = item(window->contentItem(), "noteText");
+        const QPoint onBody = noteBody->mapToScene(QPointF(noteBody->width() / 2, noteBody->height() / 2)).toPoint();
+        const QPoint onGo = go->mapToScene(QPointF(go->width() / 2, go->height() / 2)).toPoint();
+        for (int step = 1; step <= 20; ++step) {
+            QTest::mouseMove(window, onNumber + (onBody - onNumber) * step / 20);
+            QTest::qWait(30);
+        }
+        for (int step = 1; step <= 10; ++step) {
+            QTest::mouseMove(window, onBody + (onGo - onBody) * step / 10);
+            QTest::qWait(30);
+        }
+        QTest::qWait(600);
+        QVERIFY(note->property("visible").toBool());
+        QTest::mouseClick(window, Qt::LeftButton, {}, onGo);
+        QTRY_VERIFY(!note->property("visible").toBool());
+        QCOMPARE(backend.section(), 1);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
