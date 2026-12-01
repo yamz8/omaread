@@ -5,6 +5,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextFrame>
 #include <QTextLayout>
 #include <QTextList>
 
@@ -50,6 +51,12 @@ void typeset(QTextDocument *text, double lineHeight, double paragraphGap, bool j
     cursor.beginEditBlock();
     cursor.select(QTextCursor::Document);
     cursor.mergeBlockFormat(format);
+    // Qt lays the first block at the very top, whatever room the book asks
+    // for above it, so a chapter's heading would sit against the page's edge
+    // with all its space below. The document keeps that room above instead.
+    QTextFrameFormat root = text->rootFrame()->frameFormat();
+    root.setTopMargin(std::max(0.0, text->firstBlock().blockFormat().topMargin()));
+    text->rootFrame()->setFrameFormat(root);
     // Markdown's paragraphs arrive with no space between them, where HTML's
     // carry their own margins. Give the bare ones a gap, scaled to the text
     // size, but leave headings, lists and code as the document laid them out.
