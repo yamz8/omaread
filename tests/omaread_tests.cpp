@@ -409,7 +409,32 @@ private slots:
         QCOMPARE(Book::findPanels(page, false).size(), 6);
     }
 
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void panelsWithThinGuttersAreFound() {
+        // Gutters of 7 pixels on a 900-pixel page, as a digital comic's are
+        // once drawn small enough to look for them.
+        QImage page(600, 900, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        QPainter painter(&page);
+        for (int i = 0; i < 6; ++i)
+            painter.fillRect(10 + (i % 2) * 297, 10 + (i / 2) * 297, 290, 290, QColor(i % 2 ? "#2b4f86" : "#c0392b"));
+        painter.end();
+        QCOMPARE(Book::findPanels(page, false).size(), 6);
+    }
+
+    void panelsWhoseArtRunsToTheEdgeAreFound() {
+        // Four panels filling the page to its edges, white gutters between:
+        // the edge is mostly art, so the gutters can't be told from it.
+        QImage page(600, 900, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        QPainter painter(&page);
+        painter.fillRect(0, 0, 600, 440, QColor("#3d7a5a"));
+        painter.fillRect(0, 460, 290, 440, QColor("#d98b3a"));
+        painter.fillRect(310, 460, 290, 440, QColor("#2b4f86"));
+        painter.end();
+        QCOMPARE(Book::findPanels(page, false).size(), 3);
+    }
+
+    void initTestCase(){ QQuickStyle::setStyle("Material"); }
 
     void epubReadsChaptersAndContents() {
         QTemporaryDir dir;
