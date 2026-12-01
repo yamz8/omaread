@@ -1842,8 +1842,11 @@ ApplicationWindow {
                     anchors.bottom: parent.bottom
                     // Between the panes, which run the window's full height;
                     // mirroring swaps the two sides with them.
-                    anchors.leftMargin: 16 + win.contentsInset
-                    anchors.rightMargin: 16 + win.notebookInset
+                    // Its corners as far from the window's sides as the menu's
+                    // lines, in the middle of its height, are from the bottom.
+                    readonly property int edge: Math.round((height - 12) / 2)
+                    anchors.leftMargin: edge + win.contentsInset
+                    anchors.rightMargin: edge + win.notebookInset
                     height: Math.round(win.uiSize * 2.3)
 
                     // The middle of the text column, which the chapter's name sits
@@ -1941,8 +1944,8 @@ ApplicationWindow {
                         }
                         leftPadding: 0
                         rightPadding: 0
-                        // The menu fills the corner as far from the bottom as from
-                        // the side, its edge in line with the icon's.
+                        // The menu fills the corner, its edges in line with the
+                        // icon's: as far from the side, and the bottom.
                         onClicked: {
                             if (footerMenu.visible) {
                                 footerMenu.close()
@@ -1950,7 +1953,7 @@ ApplicationWindow {
                             }
                             const at = menuButton.mapToItem(null, 0, 0)
                             footerMenu.popup(win.rightToLeft ? at.x : at.x + menuButton.width - footerMenu.implicitWidth,
-                                             win.height - 16 - footerMenu.implicitHeight)
+                                             win.height - statusBar.edge - footerMenu.implicitHeight)
                         }
                     }
                 }
