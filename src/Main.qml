@@ -760,6 +760,37 @@ ApplicationWindow {
         }
         return prose.selectedText
     }
+    // Where a highlight ends in the text: just after its last letter, on
+    // that letter's line, where its note's mark sits and its card points.
+    function highlightEnd(h) {
+        const last = prose.positionToRectangle(Math.max(h.start, h.end - 1))
+        const end = prose.positionToRectangle(h.end)
+        return end.y === last.y ? Qt.rect(end.x, last.y, 1, last.height)
+                                : Qt.rect(last.x + last.height * 0.45, last.y, 1, last.height)
+    }
+    // The highlight with a note under the pointer, which the note's card
+    // shows while the pointer rests there; -1 for none.
+    property int hoveredNote: -1
+    function hoverHighlight(point) {
+        let found = -1
+        if (point && !backend.paged) {
+            const at = prose.positionAt(point.x, point.y)
+            const r = prose.positionToRectangle(at)
+            const i = backend.highlightAt(at)
+            if (i >= 0 && point.y >= r.y && point.y <= r.y + r.height && backend.highlights[i].note !== "")
+                found = i
+        }
+        if (found === hoveredNote)
+            return
+        hoveredNote = found
+        if (found >= 0 && !(note.visible && !note.peek)) {
+            highlightPeek.restart()
+        } else {
+            highlightPeek.stop()
+            if (note.visible && note.peek && note.highlight >= 0)
+                noteUnpeek.restart()
+        }
+    }
     function highlightSelection(color) {
         lastHighlightColor = color
         if (selectionBar.highlight >= 0) {
@@ -1589,11 +1620,40 @@ ApplicationWindow {
                                 Timer {
                                     id: noteUnpeek
                                     interval: 250
-                                    onTriggered: if (note.peek && !note.hovered && prose.hoveredLink === "") note.close()
+                                    onTriggered: if (note.peek && !note.hovered && prose.hoveredLink === ""
+                                                     && (note.highlight < 0 || win.hoveredNote !== note.highlight)) note.close()
                                 }
 
                                 HoverHandler {
                                     cursorShape: prose.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                    onPointChanged: win.hoverHighlight(point.position)
+                                    onHoveredChanged: if (!hovered) win.hoverHighlight(null)
+                                }
+                                Timer {
+                                    id: highlightPeek
+                                    interval: 120
+                                    onTriggered: if (win.hoveredNote >= 0 && !win.busy) note.showHighlight(win.hoveredNote, true)
+                                }
+                                // A dot after each highlight with a note, in its color,
+                                // so a passage written about shows it.
+                                Repeater {
+                                    model: backend.paged ? [] : backend.highlights
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool here: modelData.section === backend.section && modelData.note !== ""
+                                        readonly property rect at: {
+                                            void prose.contentHeight; void prose.width; void prose.text
+                                            return here ? win.highlightEnd(modelData) : Qt.rect(0, 0, 0, 0)
+                                        }
+                                        objectName: "noteMark"
+                                        visible: here
+                                        width: 5
+                                        height: 5
+                                        radius: 2.5
+                                        color: win.highlightInk(modelData.color)
+                                        x: Math.round(at.x + 2)
+                                        y: Math.round(at.y + at.height * 0.18)
+                                    }
                                 }
                             }
                         }
@@ -2522,6 +2582,8 @@ ApplicationWindow {
         objectName: "note"
         property string html: ""
         property string link: ""
+        // A highlight's own note, by its index, rather than the book's note.
+        property int highlight: -1
         // Shown while the pointer rests on the number, rather than chosen.
         property bool peek: false
         readonly property bool hovered: noteHover.hovered
@@ -2534,6 +2596,7 @@ ApplicationWindow {
         function show(text, at, peeking) {
             html = text
             link = at
+            highlight = -1
             peek = peeking === true
             anchorX = -1
             const found = win.linksOnScreen().filter(l => l.href === at)
@@ -2551,14 +2614,43 @@ ApplicationWindow {
             else if (!peek)
                 keep()
         }
+        // The note written on a highlight, at the mark where the highlight ends.
+        function showHighlight(index, peeking) {
+            const h = backend.highlights[index]
+            if (!h || h.note === "")
+                return
+            html = h.note.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")
+            link = ""
+            highlight = index
+            peek = peeking === true
+            const r = win.highlightEnd(h)
+            const top = prose.mapToItem(Overlay.overlay, r.x, r.y)
+            anchorX = top.x + 3
+            anchorTop = top.y
+            anchorBottom = top.y + r.height
+            if (!visible)
+                open()
+            else if (!peek)
+                keep()
+        }
         function go() {
             close()
-            if (backend.followLink(link))
+            if (highlight >= 0)
+                noteEditor.edit(highlight)
+            else if (backend.followLink(link))
                 win.hintBack()
         }
         // A click on a peeked number keeps it.
         function keep() { peek = false; notePanel.forceActiveFocus() }
-        width: Math.min(prose.width, Math.round(win.uiSize * 30), win.width - 32)
+        // As wide as the note's text, up to a comfortable line.
+        width: Math.min(prose.width, Math.round(win.uiSize * 30), win.width - 32,
+                        Math.max(Math.round(win.uiSize * 8), Math.ceil(noteMeasure.advanceWidth) + leftPadding + rightPadding + 4))
+        TextMetrics {
+            id: noteMeasure
+            font: noteText.font
+            text: note.html.replace(/<br\s*\/?>/g, " ").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ")
+                       .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim()
+        }
         x: anchored ? Math.round(Math.max(16, Math.min(win.width - width - 16, anchorX - width / 2)))
                     : Math.round((win.width - width) / 2)
         y: !anchored ? win.height - height - 8
@@ -2659,7 +2751,7 @@ ApplicationWindow {
                 Label {
                     objectName: "goToNote"
                     Layout.alignment: Qt.AlignRight
-                    text: qsTr("Go to note")
+                    text: note.highlight >= 0 ? qsTr("Edit") : qsTr("Go to note")
                     color: goToNoteArea.containsMouse ? theme.foreground : theme.accent
                     font.pixelSize: Math.round(win.uiSize * 6 / 7)
                     font.underline: goToNoteArea.containsMouse

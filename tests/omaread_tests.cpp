@@ -1877,6 +1877,43 @@ private slots:
         }
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!bar->property("visible").toBool());
+        // A note on it puts a mark after it, and resting the pointer on the
+        // highlight shows the note in a card, whose Edit opens the editor.
+        auto marks = [&] {
+            int shown = 0;
+            for (QQuickItem *child : prose->childItems())
+                if (child->objectName() == "noteMark" && child->isVisible())
+                    ++shown;
+            return shown;
+        };
+        QCOMPARE(marks(), 0);
+        const QPoint away(10, window->height() / 2);
+        backend.setHighlightNote(0, "Who keeps the light.");
+        QTRY_COMPARE(marks(), 1);
+        QObject *note = window->findChild<QObject *>("note");
+        QTest::mouseMove(window, away);
+        QTest::mouseMove(window, click);
+        QTRY_VERIFY(note->property("visible").toBool());
+        QVERIFY(note->property("peek").toBool());
+        QCOMPARE(note->property("highlight").toInt(), 0);
+        QVERIFY(note->property("html").toString().contains("Who keeps the light."));
+        QTest::mouseMove(window, away);
+        QTRY_VERIFY(!note->property("visible").toBool());
+        QTest::mouseMove(window, click);
+        QTRY_VERIFY(note->property("visible").toBool());
+        auto *edit = item(window->contentItem(), "goToNote");
+        QVERIFY(edit);
+        QTRY_VERIFY(edit->isVisible() && edit->width() > 0);
+        QCOMPARE(edit->property("text").toString(), QString("Edit"));
+        const QPoint onEdit = edit->mapToScene(QPointF(edit->width() / 2, edit->height() / 2)).toPoint();
+        QTest::mouseMove(window, onEdit);
+        QTest::mouseClick(window, Qt::LeftButton, {}, onEdit);
+        QObject *editor = window->findChild<QObject *>("noteEditor");
+        QTRY_VERIFY(editor->property("visible").toBool());
+        QCOMPARE(editor->property("index").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!editor->property("visible").toBool());
+        QTest::mouseMove(window, away);
         // The notebook lists it, and Enter goes there.
         backend.goTo(0, 1);
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
