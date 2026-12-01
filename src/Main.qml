@@ -1848,23 +1848,45 @@ ApplicationWindow {
                     height: Math.round(win.uiSize * 2.3)
                     spacing: 16
 
+                    // As on a Kindle: where the reader is at the start of the
+                    // line, the chapter in the middle, and no title, which the
+                    // window's own title already gives.
                     Label {
-                        objectName: "footerTitle"
+                        objectName: "where"
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 2
+                        Layout.preferredWidth: 3
                         // Explicit, so mirroring moves it to the right in a
-                        // right-to-left language whatever the title's own script.
+                        // right-to-left language.
                         horizontalAlignment: Text.AlignLeft
-                        text: backend.title
-                        color: titleArea.containsMouse ? theme.foreground : win.muted
+                        text: win.whereText()
+                        color: whereArea.containsMouse ? theme.foreground : win.muted
                         elide: Text.ElideRight
-                        // A click opens or closes the contents, at the same side, as T does.
+                        // A click steps through what it shows, as P does.
                         MouseArea {
-                            id: titleArea
+                            id: whereArea
                             anchors.left: parent.left
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: Math.min(parent.contentWidth, parent.width)
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.nextProgress()
+                        }
+                    }
+                    Label {
+                        objectName: "chapter"
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 2
+                        horizontalAlignment: Text.AlignHCenter
+                        text: backend.chapterLabel
+                        color: chapterArea.containsMouse ? theme.foreground : win.muted
+                        elide: Text.ElideRight
+                        // A click opens or closes the contents, as T does.
+                        MouseArea {
+                            id: chapterArea
+                            anchors.centerIn: parent
+                            width: Math.min(parent.contentWidth, parent.width)
+                            height: parent.height
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: contents.toggle()
@@ -1873,32 +1895,10 @@ ApplicationWindow {
                             ToolTip.text: qsTr("Contents  (T)")
                         }
                     }
-                    Label {
+                    // As wide as the left, so the chapter stays in the middle.
+                    Item {
                         Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        horizontalAlignment: Text.AlignHCenter
-                        objectName: "chapter"
-                        text: backend.chapterLabel
-                        color: win.muted
-                        elide: Text.ElideRight
-                    }
-                    Label {
-                        objectName: "where"
-                        Layout.fillWidth: true
-                        // The time or page is what the footer is for, so it
-                        // has the most room, for "Less than a minute left in
-                        // chapter" between the panes.
                         Layout.preferredWidth: 3
-                        horizontalAlignment: Text.AlignRight
-                        text: win.whereText()
-                        color: win.muted
-                        elide: Text.ElideRight
-                        // A click steps through what it shows, as P does.
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: win.nextProgress()
-                        }
                     }
                 }
             }
