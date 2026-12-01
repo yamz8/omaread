@@ -2156,17 +2156,11 @@ private slots:
         // The chapter isn't named when it only repeats the book's title.
         QCOMPARE(item(window->contentItem(), "chapter")->property("text").toString(), QString());
         QTRY_VERIFY(backend.pageCount() > 0);
-        const QStringList shown = {"10 min left in book", "Page 1 of " + QString::number(backend.pageCount()), "0%", "",
+        const QStringList shown = {"10 min left in book", "Page 1 of " + QString::number(backend.pageCount()), "0%",
                                    "10 min left in chapter"};
-        // The corner gives the share read, unless the start already does or
-        // progress is hidden.
-        auto *percentRead = item(window->contentItem(), "percentRead");
-        QVERIFY(percentRead);
-        QCOMPARE(percentRead->property("text").toString(), QString("0%"));
         for (const QString &text : shown) {
             QTest::keyClick(window, Qt::Key_P);
             QCOMPARE(where->property("text").toString(), text);
-            QCOMPARE(percentRead->property("text").toString(), text == "0%" || text.isEmpty() ? QString() : QString("0%"));
         }
 
         // Space pages down a screen within the chapter, then on to the next.
@@ -2243,6 +2237,23 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
         QTRY_VERIFY(!contents->property("visible").toBool());
         QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
+        QTRY_VERIFY(contents->property("opened").toBool());
+        // The menu in the footer's corner reaches the same, by mouse.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!contents->property("visible").toBool());
+        auto *menuButton = item(window->contentItem(), "menuButton");
+        QVERIFY(menuButton);
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          menuButton->mapToScene(QPointF(menuButton->width() / 2, menuButton->height() / 2)).toPoint());
+        QObject *menu = window->findChild<QObject *>("footerMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QQuickItem *first = nullptr;
+        QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, first), Q_ARG(int, 0));
+        QVERIFY(first);
+        QCOMPARE(first->property("text").toString(), QString("Contents"));
+        QTest::mouseClick(window, Qt::LeftButton, {}, first->mapToScene(QPointF(first->width() / 2, first->height() / 2)).toPoint());
+        QTRY_VERIFY(!menu->property("visible").toBool());
         QTRY_VERIFY(contents->property("opened").toBool());
         // Escape closes it, gives the page its keys back, and is remembered.
         QTest::keyClick(window, Qt::Key_Escape);

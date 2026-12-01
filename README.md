@@ -16,7 +16,7 @@ An EPUB is set the way the book itself sets it, from its own stylesheet: first-l
 
 A book is read in pages, as in Kindle: each holds the whole lines that fit between the same margins, and the next begins with the line that didn't. `Space`, the arrow keys, a notch of the mouse wheel or a swipe on the touchpad turns exactly one page, and back from a chapter's first page is the last page of the one before; `A` chooses how pages turn. A footnote opens over the bottom of the page when its number is chosen, so reading never leaves the page.
 
-As on a Kindle, the footer tells the time left in the chapter at your own reading pace, which it learns as you read, names the part and chapter, "Part II · V", in the middle, and gives the percent read in the corner. `P` switches the time left to the time left in the book, the page, or the percent read. Pages are counted as `Space` turns them, at your window's size and settings, and progress counts only the book's own text, by its words, so title pages and endnotes don't move it.
+As on a Kindle, the footer tells the time left in the chapter at your own reading pace, which it learns as you read, and names the part and chapter, "Part II · V", in the middle. `P` switches the time left to the time left in the book, the page, or the percent read. The menu in its corner reaches everything the keys do, by mouse, with each key beside it. Pages are counted as `Space` turns them, at your window's size and settings, and progress counts only the book's own text, by its words, so title pages and endnotes don't move it.
 
 ## Finding your way
 

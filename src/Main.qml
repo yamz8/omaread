@@ -67,7 +67,7 @@ ApplicationWindow {
                                  // From the moment it appears, not once its opening animation ends,
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || note.visible || selectionBar.visible || noteEditor.visible
-                                 || lookup.visible
+                                 || lookup.visible || footerMenu.visible
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
     // How much of the window's sides the panes take, eased as they slide:
@@ -440,8 +440,7 @@ ApplicationWindow {
 
     // What the footer's right side shows. A PDF or comic has no words to time,
     // so it shows pages or the percent read.
-    readonly property var progressModes: backend.paged ? ["page", "percent", "none"]
-                                                       : ["chapter", "book", "page", "percent", "none"]
+    readonly property var progressModes: backend.paged ? ["page", "percent"] : ["chapter", "book", "page", "percent"]
     readonly property string progressMode: progressModes.indexOf(backend.progressShows) >= 0 ? backend.progressShows
                                          : backend.paged ? "page" : "chapter"
     // The footer's corner says what it now shows, so there's no word for it besides.
@@ -1895,18 +1894,42 @@ ApplicationWindow {
                             ToolTip.text: qsTr("Contents  (T)")
                         }
                     }
-                    // The share of the book read, as a Kindle's corner shows it;
-                    // empty when the start of the line already says it, or the
-                    // reader has hidden progress. As wide as the left, so the
+                    // The menu: every action the keys reach, for the mouse, each
+                    // with its key beside it. As wide as the left, so the
                     // chapter stays in the middle.
-                    Label {
-                        objectName: "percentRead"
+                    Item {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 3
-                        horizontalAlignment: Text.AlignRight
-                        text: win.progressMode === "percent" || win.progressMode === "none" ? "" : win.percent(backend.progress)
-                        color: win.muted
-                        elide: Text.ElideLeft
+                        Layout.fillHeight: true
+                        AbstractButton {
+                            id: menuButton
+                            objectName: "menuButton"
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.round(win.uiSize * 2)
+                            height: width
+                            hoverEnabled: true
+                            Accessible.name: qsTr("Menu")
+                            background: null
+                            contentItem: Item {
+                                Column {
+                                    anchors.centerIn: parent
+                                    spacing: 3
+                                    Repeater {
+                                        model: 3
+                                        Rectangle {
+                                            width: 14
+                                            height: 2
+                                            radius: 1
+                                            color: menuButton.hovered || footerMenu.visible ? theme.foreground : win.muted
+                                        }
+                                    }
+                                }
+                            }
+                            onClicked: footerMenu.visible ? footerMenu.close()
+                                       : footerMenu.popup(menuButton, win.rightToLeft ? 0 : menuButton.width - footerMenu.implicitWidth,
+                                                          -footerMenu.implicitHeight - 6)
+                        }
                     }
                 }
             }
@@ -2240,6 +2263,53 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    // The footer's menu: what the keys do, for the mouse, with each key
+    // beside its action so the keys are learned along the way.
+    Menu {
+        id: footerMenu
+        objectName: "footerMenu"
+        padding: 6
+        background: Rectangle {
+            implicitWidth: Math.round(win.uiSize * 17)
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        delegate: MenuItem {
+            id: menuItem
+            implicitHeight: Math.round(win.uiSize * 2.5)
+            leftPadding: 12
+            rightPadding: 12
+            contentItem: RowLayout {
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                spacing: 24
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
+                    text: menuItem.text
+                    color: menuItem.enabled ? theme.foreground : win.muted
+                }
+                Label {
+                    text: menuItem.action ? menuItem.action.key : ""
+                    color: win.muted
+                }
+            }
+            background: Rectangle {
+                color: menuItem.highlighted ? theme.colors.selection : "transparent"
+                radius: Math.min(4, theme.radius)
+            }
+        }
+        Action { property string key: "T"; text: qsTr("Contents"); onTriggered: contents.toggle() }
+        Action { property string key: "Ctrl+N"; text: qsTr("Notebook"); onTriggered: notebook.toggle() }
+        Action { property string key: "/"; text: qsTr("Search"); onTriggered: win.startFinding() }
+        Action { property string key: "G"; text: qsTr("Go to page"); onTriggered: skim.open() }
+        Action { property string key: "B"; text: qsTr("Bookmark this page"); onTriggered: win.toggleBookmark() }
+        Action { property string key: "S"; text: qsTr("Reading settings"); enabled: !backend.paged; onTriggered: settings.open() }
+        Action { property string key: "?"; text: qsTr("Keys"); onTriggered: help.open() }
+        Action { property string key: "Esc"; text: qsTr("Library"); onTriggered: backend.close() }
     }
 
     // How a flowing book's text is set. It sits at the bottom without dimming
