@@ -1661,6 +1661,11 @@ private slots:
         FakePicker picker;
         Backend backend(dir.path() + "/state", &picker);
         QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
@@ -1741,6 +1746,7 @@ private slots:
         QVERIFY(notebook->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(!notebook->property("visible").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
     void windowCountsPagesAsSpaceTurnsThem() {
@@ -1750,6 +1756,11 @@ private slots:
         FakePicker picker;
         Backend backend(dir.path() + "/state", &picker);
         QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
@@ -1821,6 +1832,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Left);
         QTRY_COMPARE(backend.section(), 0);
         QTRY_COMPARE(view->property("contentY").toDouble(), tops.last().toDouble());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
     void windowAsksBeforeForgettingABooksMarks() {
@@ -2278,6 +2290,11 @@ private slots:
         FakePicker picker;
         Backend backend(dir.path() + "/state", &picker);
         QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
@@ -2302,6 +2319,7 @@ private slots:
         const QVariant image = document->textDocument()->resource(QTextDocument::ImageResource, wide);
         QVERIFY(image.isValid());
         QCOMPARE(image.value<QImage>().width(), 2000);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
     void windowReadsFromTheKeyboard() {

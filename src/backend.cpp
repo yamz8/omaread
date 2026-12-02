@@ -801,7 +801,10 @@ void Backend::saveCover(const std::shared_ptr<Book> &book) {
 }
 
 // One book at a time, in the background: a book listed without a cover is
-// read for it, and for its title and author when it was never opened.
+// read for it, and for its title and author when it was never opened. Closing
+// the window doesn't wait for this, as Omarchy's apps wait for work that
+// matters: a cover or title it didn't get to is found again next time, and a
+// large library could keep a windowless Omaread running for minutes.
 void Backend::fillCovers() {
     if (m_coverBusy)
         return;
