@@ -2304,6 +2304,13 @@ private slots:
         QCOMPARE(chapters->property("currentIndex").toInt(), chapters->property("count").toInt() - 1);
         QTest::keyClick(window, Qt::Key_Home);
         QCOMPARE(chapters->property("currentIndex").toInt(), 0);
+        // The book reads on beside it: the reading keys aren't the list's.
+        const double scale = backend.textScale();
+        QTest::keyClick(window, Qt::Key_Plus);
+        QVERIFY(backend.textScale() > scale);
+        QTest::keyClick(window, Qt::Key_Minus);
+        QCOMPARE(backend.textScale(), scale);
+        QVERIFY(contents->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Return);
@@ -2337,7 +2344,20 @@ private slots:
         QVERIFY(contents->property("visible").toBool());
         // A window too narrow for both: opening one closes the other, which
         // comes back when it widens, the keys staying where they were.
-        window->setWidth(panes + int(betweenWidth) - 40);
+        // A little narrower than both at full width: the panes narrow to
+        // keep the text between them, uncovered.
+        const int least = window->property("paneLeast").toInt();
+        QVERIFY(least < panes / 2);
+        window->setWidth(2 * least + int(betweenWidth) + 34);
+        QTRY_VERIFY(window->property("roomForBoth").toBool());
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(notebook->property("opened").toBool());
+        QVERIFY(contents->property("visible").toBool());
+        QTRY_VERIFY(column->x() >= contents->property("width").toDouble());
+        QTRY_VERIFY(column->x() + betweenWidth <= window->width() - notebook->property("width").toDouble());
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(!notebook->property("visible").toBool());
+        window->setWidth(2 * least + int(betweenWidth) - 40);
         QTRY_VERIFY(!window->property("roomForBoth").toBool());
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(notebook->property("opened").toBool());

@@ -63,7 +63,9 @@ ApplicationWindow {
     readonly property int columnChars: backend.columnWidth === "narrow" ? 28 : backend.columnWidth === "wide" ? 42 : 34
 
     // Single-key shortcuts rest while a popup or the search field has the keyboard.
-    readonly property bool busy: help.opened || contents.visible || notebook.visible || skim.visible || passwordDialog.opened
+    // The panes aren't among them: the book reads on beside them, as in
+    // Kindle, and only the keys their lists use stay with the lists.
+    readonly property bool busy: help.opened || skim.visible || passwordDialog.opened
                                  // From the moment it appears, not once its opening animation ends,
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
@@ -72,6 +74,7 @@ ApplicationWindow {
     readonly property bool reading: backend.open && !busy && settled
     // A pane's list has the keys: Home, End and the page keys move in it.
     readonly property bool listKeys: chapters.activeFocus || noteList.activeFocus
+    readonly property bool panes: contents.visible || notebook.visible
     // How much of the window's sides the panes take, eased as they slide:
     // the contents' at the start of a line's direction, the notebook's at its end.
     property real contentsInset: contents.visible ? contents.width : 0
@@ -79,8 +82,15 @@ ApplicationWindow {
     Behavior on contentsInset { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     Behavior on notebookInset { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     // Whether the window holds both panes with the text between them, uncovered.
-    readonly property bool roomForBoth: width - contents.width - notebook.width
-                                        >= (backend.paged ? width * 0.4 : prose.width + 32)
+    // Both open, the panes narrow, down to a fifth less, to keep the text
+    // between them.
+    readonly property real paneNeed: backend.paged ? width * 0.4 : prose.width + 32
+    readonly property int paneFull: Math.min(Math.round(uiSize * 20), width - 48)
+    readonly property int paneLeast: Math.min(paneFull, Math.max(Math.round(paneFull * 0.8), notebook.filtersWidth))
+    readonly property bool roomForBoth: width - 2 * paneLeast >= paneNeed
+    readonly property int paneWidth: contents.visible && notebook.visible
+                                     ? Math.max(paneLeast, Math.min(paneFull, Math.floor((width - paneNeed) / 2)))
+                                     : paneFull
     // A pane never covers the text: opening one where both don't fit closes
     // the other, which comes back once the window has room for it again.
     function openPane(pane, other) {
@@ -935,7 +945,18 @@ ApplicationWindow {
     Shortcut { sequence: "Q"; enabled: !win.busy; onActivated: Qt.quit() }
     Shortcut { sequence: "O"; enabled: !win.busy; onActivated: backend.pickFile() }
     Shortcut { sequence: "F"; enabled: !win.busy; onActivated: win.visibility === Window.FullScreen ? win.showNormal() : win.showFullScreen() }
-    Shortcut { sequence: "Escape"; enabled: !win.busy; onActivated: win.leave() }
+    Shortcut {
+        sequence: "Escape"
+        enabled: !win.busy
+        onActivated: {
+            if (notebook.visible && (noteList.activeFocus || !contents.visible))
+                notebook.toggle()
+            else if (contents.visible)
+                contents.toggle()
+            else
+                win.leave()
+        }
+    }
     Shortcut { sequences: [StandardKey.Copy]; enabled: backend.open; onActivated: win.copy() }
 
     Shortcut { sequences: ["Space"]; enabled: win.reading; onActivated: win.forward() }
@@ -948,7 +969,7 @@ ApplicationWindow {
     Shortcut { sequence: "V"; enabled: win.reading && backend.paged; onActivated: win.setPanelView(!win.panelView) }
     Shortcut {
         sequence: "C"
-        enabled: win.reading && backend.paged
+        enabled: win.reading && backend.paged && !noteList.activeFocus
         onActivated: {
             backend.trimMargins = !backend.trimMargins
             win.say(backend.trimMargins ? qsTr("Margins trimmed") : qsTr("Whole pages"))
@@ -963,8 +984,10 @@ ApplicationWindow {
             win.say(backend.rightToLeft ? qsTr("Read right to left") : qsTr("Read left to right"))
         }
     }
-    Shortcut { sequences: ["Down", "J"]; enabled: win.reading; onActivated: win.scroll(60) }
-    Shortcut { sequences: ["Up", "K"]; enabled: win.reading; onActivated: win.scroll(-60) }
+    Shortcut { sequences: ["J"]; enabled: win.reading; onActivated: win.scroll(60) }
+    Shortcut { sequences: ["K"]; enabled: win.reading; onActivated: win.scroll(-60) }
+    Shortcut { sequences: ["Down"]; enabled: win.reading && !win.listKeys; onActivated: win.scroll(60) }
+    Shortcut { sequences: ["Up"]; enabled: win.reading && !win.listKeys; onActivated: win.scroll(-60) }
     Shortcut { sequence: "]"; enabled: win.reading; onActivated: win.jump(backend.section + win.step, 0) }
     Shortcut { sequence: "["; enabled: win.reading; onActivated: win.jump(Math.max(0, backend.section - win.step), 0) }
     Shortcut { sequence: "Home"; enabled: win.reading && !win.listKeys; onActivated: { win.markJump(); win.jump(0, 0) } }
@@ -996,13 +1019,13 @@ ApplicationWindow {
             }
         }
     }
-    Shortcut { sequence: "Tab"; enabled: win.reading && !backend.paged; onActivated: win.chooseLink(1) }
-    Shortcut { sequences: ["Backtab", "Shift+Backtab", "Shift+Tab"]; enabled: win.reading && !backend.paged; onActivated: win.chooseLink(-1) }
-    Shortcut { sequences: ["Return", "Enter"]; enabled: win.reading && win.chosenLink !== null; onActivated: win.openChosenLink() }
+    Shortcut { sequence: "Tab"; enabled: win.reading && !backend.paged && !win.listKeys; onActivated: win.chooseLink(1) }
+    Shortcut { sequences: ["Backtab", "Shift+Backtab", "Shift+Tab"]; enabled: win.reading && !backend.paged && !win.listKeys; onActivated: win.chooseLink(-1) }
+    Shortcut { sequences: ["Return", "Enter"]; enabled: win.reading && win.chosenLink !== null && !win.listKeys; onActivated: win.openChosenLink() }
     Shortcut { sequences: ["Backspace", "Alt+Left"]; enabled: win.reading && backend.canGoBack; onActivated: win.goBack() }
     Shortcut { sequences: ["Shift+Backspace", "Alt+Right"]; enabled: win.reading && backend.canGoForward; onActivated: win.goForward() }
-    Shortcut { sequence: "T"; enabled: backend.open && (!win.busy || contents.visible || notebook.visible); onActivated: contents.toggle() }
-    Shortcut { sequence: "Ctrl+N"; enabled: backend.open && (!win.busy || contents.visible || notebook.visible); onActivated: notebook.toggle() }
+    Shortcut { sequence: "T"; enabled: backend.open && !win.busy; onActivated: contents.toggle() }
+    Shortcut { sequence: "Ctrl+N"; enabled: backend.open && !win.busy; onActivated: notebook.toggle() }
     Shortcut { sequence: "G"; enabled: win.reading; onActivated: skim.open() }
     Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.shelfKeys && backend.library.length > 0; onActivated: shelfSearch.forceActiveFocus() }
     Shortcut { sequences: ["/", StandardKey.Find]; enabled: backend.open && settled && !help.opened && !contents.visible && !notebook.visible && !skim.visible; onActivated: win.startFinding() }
@@ -2685,7 +2708,7 @@ ApplicationWindow {
         }
         x: win.rightToLeft ? win.width - width : 0
         y: 0
-        width: Math.min(Math.round(win.uiSize * 20), win.width - 48)
+        width: win.paneWidth
         height: win.height
         modal: false
         dim: false
@@ -2753,14 +2776,6 @@ ApplicationWindow {
 
             Label {
                 Layout.fillWidth: true
-                Layout.bottomMargin: 6
-                horizontalAlignment: Text.AlignLeft
-                text: qsTr("Contents")
-                font.bold: true
-                font.pixelSize: Math.round(win.uiSize * 8 / 7)
-            }
-            Label {
-                Layout.fillWidth: true
                 visible: chapters.count === 0
                 text: qsTr("This book has no table of contents. Use [ and ] to move between sections.")
                 color: win.muted
@@ -2769,6 +2784,7 @@ ApplicationWindow {
             ListView {
                 id: chapters
                 objectName: "chapters"
+                Accessible.name: qsTr("Contents")
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: count > 0
@@ -2836,6 +2852,16 @@ ApplicationWindow {
 
     Popup {
         id: notebook
+        // As narrow as it may go: its filters on one line.
+        readonly property real filtersWidth: {
+            let w = leftPadding + rightPadding + 6 * (markChips.count - 1)
+            for (let i = 0; i < markChips.count; i++) {
+                const chip = markChips.itemAt(i)
+                if (chip)
+                    w += chip.implicitWidth
+            }
+            return Math.ceil(w)
+        }
         objectName: "notebook"
         // Which marks it lists: "all", "highlights", "notes" or "bookmarks".
         property string filter: "all"
@@ -2856,7 +2882,7 @@ ApplicationWindow {
         }
         x: win.rightToLeft ? 0 : win.width - width
         y: 0
-        width: Math.min(Math.round(win.uiSize * 20), win.width - 48)
+        width: win.paneWidth
         height: win.height
         modal: false
         dim: false
@@ -2920,26 +2946,19 @@ ApplicationWindow {
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
-            Label {
-                Layout.fillWidth: true
-                Layout.bottomMargin: 6
-                horizontalAlignment: Text.AlignLeft
-                text: qsTr("Notebook")
-                font.bold: true
-                font.pixelSize: Math.round(win.uiSize * 8 / 7)
-            }
             // Which marks to list, as the library's filters are chosen.
             Flow {
                 Layout.fillWidth: true
                 spacing: 6
                 Repeater {
+                    id: markChips
                     model: [{ key: "all", label: qsTr("All") }, { key: "highlights", label: qsTr("Highlights") },
                             { key: "notes", label: qsTr("Notes") }, { key: "bookmarks", label: qsTr("Bookmarks") }]
                     delegate: Rectangle {
                         id: markChip
                         required property var modelData
                         readonly property bool chosen: notebook.filter === modelData.key
-                        implicitWidth: markChipLabel.implicitWidth + 18
+                        implicitWidth: markChipLabel.implicitWidth + 14
                         implicitHeight: Math.round(win.uiSize * 1.9)
                         radius: Math.min(4, theme.radius)
                         color: chosen ? theme.accent : "transparent"
@@ -2975,6 +2994,7 @@ ApplicationWindow {
             ListView {
                 id: noteList
                 objectName: "notebookList"
+                Accessible.name: qsTr("Notebook")
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: count > 0
