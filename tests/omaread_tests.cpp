@@ -2276,6 +2276,12 @@ private slots:
             QCOMPARE(where->property("text").toString(), text);
         }
 
+        // The page's text stands as far from the top as from the footer:
+        // what a page of whole lines leaves over is shared above and below.
+        auto *text = item(window->contentItem(), "prose");
+        QTRY_VERIFY(window->property("pageBalance").toDouble() > 0);
+        QCOMPARE(text->y(), 40 + window->property("pageBalance").toDouble());
+
         // Space pages down a screen within the chapter, then on to the next.
         auto *view = item(window->contentItem(), "view");
         QTest::keyClick(window, Qt::Key_Space);

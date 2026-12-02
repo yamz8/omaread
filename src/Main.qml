@@ -74,6 +74,36 @@ ApplicationWindow {
     readonly property bool reading: backend.open && !busy && settled
     // A pane's list has the keys: Home, End and the page keys move in it.
     readonly property bool listKeys: chapters.activeFocus || noteList.activeFocus
+    // A page of whole lines leaves less than a line over at its foot, and
+    // the footer's line sits below that. Half of both goes above the first
+    // line, so the text stands as far from the window's top as from the
+    // footer, by the ink: the capitals' tops, the descenders' feet and the
+    // footer's capitals, not the lines' boxes. The space over is the
+    // chapter's usual page's, so the first line stays put as pages turn.
+    FontMetrics { id: proseMetrics; font: prose.font }
+    FontMetrics { id: footerMetrics; font: chapterLabel.font }
+    readonly property real pageBalance: {
+        if (backend.paged || pageTops.length < 2)
+            return 0
+        const room = Math.max(40, view.height - 2 * prose.margin)
+        const spans = []
+        for (let i = 1; i < pageTops.length; ++i)
+            spans.push(pageTops[i] - pageTops[i - 1])
+        spans.sort((a, b) => a - b)
+        const over = Math.max(0, room - spans[Math.floor(spans.length / 2)])
+        // The line's own room above its capitals, and below its descenders.
+        const aboveCaps = proseMetrics.ascent - proseMetrics.tightBoundingRect("H").height
+        // A line's box, as the text lays it out, before the spacing the
+        // reading settings add below it.
+        const measured = prose.positionToRectangle(prose.positionAt(1, pageTops[1] + 1)).height
+        // A heading or a picture starting the page isn't a line of the text.
+        const box = measured >= proseMetrics.height && measured < proseMetrics.height * 1.2 ? measured : proseMetrics.height
+        const belowInk = box * lineHeight - proseMetrics.ascent
+                         - proseMetrics.tightBoundingRect("gjpqy").bottom
+        const footer = Math.max(0, (statusBar.height - chapterLabel.implicitHeight) / 2)
+                       + footerMetrics.ascent - footerMetrics.tightBoundingRect("H").height
+        return Math.max(0, Math.round((over + belowInk + footer - aboveCaps) / 2))
+    }
     readonly property bool panes: contents.visible || notebook.visible
     // How much of the window's sides the panes take, eased as they slide:
     // the contents' at the start of a line's direction, the notebook's at its end.
@@ -1433,7 +1463,7 @@ ApplicationWindow {
                         // the page after is hidden behind the page's color.
                         QtObject {
                             id: lineCover
-                            readonly property real top: backend.paged ? 0 : prose.margin
+                            readonly property real top: backend.paged ? 0 : prose.y
                             readonly property real bottom: {
                                 if (backend.paged)
                                     return 0
@@ -1590,7 +1620,7 @@ ApplicationWindow {
                                     const between = left + (view.width - left - right - width) / 2
                                     return Math.max(Math.min(between, view.width - width - 16), Math.min(16, (view.width - width) / 2))
                                 }
-                                y: margin
+                                y: margin + win.pageBalance
                                 width: Math.max(200, Math.min(view.width - 2 * 32, win.readingSize * win.columnChars))
                                 text: backend.text
                                 textFormat: backend.textFormat
