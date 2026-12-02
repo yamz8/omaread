@@ -118,16 +118,33 @@ ApplicationWindow {
     // The quiet edge that sets a panel or dialog apart, as in Plain and Folio.
     readonly property color problemColor: theme.colors.red || theme.accent
     readonly property color edge: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
-    // The panes stand a gap from the window's edges, flat as every Omarchy
-    // surface is, with Hyprland's corners: square on Omarchy's default.
-    readonly property int paneGap: 10
-    component PaneCard: Item {
+    // The panes lie straight on the page, in its margins beside the text,
+    // with nothing drawn around them. Where the window is too narrow and a
+    // pane has to lie over the text or a page, it takes the theme's panel
+    // color and an edge, so the words under it read as covered, not cut.
+    readonly property int paneGap: 0
+    readonly property color contentsFill: contentsOver ? panel : theme.background
+    readonly property bool contentsOver: paneOver(win.rightToLeft ? "right" : "left", contentsInset)
+    readonly property bool notebookOver: paneOver(win.rightToLeft ? "left" : "right", notebookInset)
+    function paneOver(side, inset) {
+        if (inset <= 0)
+            return false
+        if (backend.paged)
+            return true
+        return side === "left" ? inset > prose.x : view.width - inset < prose.x + prose.width
+    }
+    component PaneCard: Rectangle {
+        property bool over: false
+        // Which side the text is on, for the edge between them.
+        property bool textOnRight: true
+        color: over ? win.panel : theme.background
         Rectangle {
-            anchors.fill: parent
-            anchors.margins: win.paneGap
-            radius: theme.radius
-            color: win.panel
-            border.color: win.edge
+            visible: parent.over
+            width: 1
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            x: parent.textOnRight ? parent.width - 1 : 0
+            color: win.edge
         }
     }
     // Over the end of a list that runs on, so no row is cut in two.
@@ -135,8 +152,8 @@ ApplicationWindow {
         required property bool atTop
         height: Math.round(win.uiSize * 2)
         gradient: Gradient {
-            GradientStop { position: 0; color: atTop ? win.panel : Qt.rgba(win.panel.r, win.panel.g, win.panel.b, 0) }
-            GradientStop { position: 1; color: atTop ? Qt.rgba(win.panel.r, win.panel.g, win.panel.b, 0) : win.panel }
+            GradientStop { position: 0; color: atTop ? win.contentsFill : Qt.rgba(win.contentsFill.r, win.contentsFill.g, win.contentsFill.b, 0) }
+            GradientStop { position: 1; color: atTop ? Qt.rgba(win.contentsFill.r, win.contentsFill.g, win.contentsFill.b, 0) : win.contentsFill }
         }
     }
     // How much of the window's sides the panes take:
@@ -2495,7 +2512,7 @@ ApplicationWindow {
         padding: win.paneGap + 10
         topPadding: win.paneGap + 12
         bottomPadding: win.paneGap + 12
-        background: PaneCard {}
+        background: PaneCard { over: win.contentsOver; textOnRight: !win.rightToLeft }
         enter: Transition {}
         exit: Transition {}
         // The list takes the keys as the pane starts to appear, not once its
@@ -2703,7 +2720,7 @@ ApplicationWindow {
         padding: win.paneGap + 10
         topPadding: win.paneGap + 12
         bottomPadding: win.paneGap + 12
-        background: PaneCard {}
+        background: PaneCard { over: win.notebookOver; textOnRight: win.rightToLeft }
         enter: Transition {}
         exit: Transition {}
         onAboutToShow: {
@@ -2759,9 +2776,9 @@ ApplicationWindow {
                         readonly property bool chosen: notebook.filter === modelData.key
                         implicitWidth: markChipLabel.implicitWidth + 14
                         implicitHeight: Math.round(win.uiSize * 1.9)
-                        radius: Math.min(4, theme.radius)
-                        color: chosen ? theme.accent : "transparent"
-                        border.color: chosen ? "transparent" : theme.colors.selection
+                        // Plain words, the chosen one in the accent: on the
+                        // bare page a filled button would be the loudest thing.
+                        color: "transparent"
                         Accessible.role: Accessible.RadioButton
                         Accessible.name: modelData.label
                         Accessible.checked: chosen
@@ -2771,8 +2788,10 @@ ApplicationWindow {
                             anchors.centerIn: parent
                             text: markChip.modelData.label
                             font.pixelSize: Math.round(win.uiSize * 6 / 7)
-                            color: markChip.chosen ? theme.accentForeground : theme.foreground
+                            font.weight: markChip.chosen ? Font.DemiBold : Font.Normal
+                            color: markChip.chosen ? theme.accent : chipPointer.hovered ? theme.foreground : win.muted
                         }
+                        HoverHandler { id: chipPointer }
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
