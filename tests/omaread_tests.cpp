@@ -2018,6 +2018,18 @@ private slots:
         QCOMPARE(backend.target(), 8);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!notebook->property("visible").toBool());
+        // Looking a word up opens the dictionary's card, which says when
+        // there is no dictionary rather than showing nothing.
+        QObject *lookup = window->findChild<QObject *>("lookup");
+        QVERIFY(lookup);
+        QMetaObject::invokeMethod(lookup, "ask", Q_ARG(QVariant, QString("keeper")));
+        QTRY_VERIFY(lookup->property("visible").toBool());
+        if (!qEnvironmentVariableIsEmpty("OMAREAD_GRAB_LOOKUP")) {
+            QTest::qWait(300);
+            window->grabWindow().save(qEnvironmentVariable("OMAREAD_GRAB_LOOKUP"));
+        }
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!lookup->property("visible").toBool());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 

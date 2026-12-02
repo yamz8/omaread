@@ -55,6 +55,13 @@
         <file alias="BookPage.qml">BookPage.qml</file>
         <file alias="DialogBackground.qml">DialogBackground.qml</file>
         <file alias="DialogButton.qml">DialogButton.qml</file>
+        <file alias="ForgetDialog.qml">ForgetDialog.qml</file>
+        <file alias="PasswordDialog.qml">PasswordDialog.qml</file>
+        <file alias="NoteEditor.qml">NoteEditor.qml</file>
+        <file alias="LookUp.qml">LookUp.qml</file>
+        <file alias="ReadingSettings.qml">ReadingSettings.qml</file>
+        <file alias="SkimPanel.qml">SkimPanel.qml</file>
+        <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>
         <file alias="omaread.svg">../share/omaread.svg</file>
         <file alias="skill.md">skill.md</file>
     </qresource>
