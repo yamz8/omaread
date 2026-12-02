@@ -2044,7 +2044,7 @@ private slots:
         QTRY_COMPARE(window->property("panels").toList().size(), 3);
         QVERIFY(window->property("zoom").toDouble() > 1);
         auto *where = item(window->contentItem(), "where");
-        QCOMPARE(where->property("text").toString(), QString("Panel 1 of 3  ·  Page 1 of 2"));
+        QCOMPARE(where->property("place").toString(), QString("Panel 1 of 3  ·  Page 1 of 2"));
         QTest::keyClick(window, Qt::Key_Space);
         QCOMPARE(window->property("panelIndex").toInt(), 1);
         QTest::keyClick(window, Qt::Key_Space);
@@ -2350,7 +2350,7 @@ private slots:
         QVERIFY(where);
         // The footer tells the time left in the chapter at 250 words a minute,
         // and P steps through the rest, ending back where it started.
-        QCOMPARE(where->property("text").toString(), QString("10 min left in chapter"));
+        QCOMPARE(where->property("place").toString(), QString("10 min left in chapter"));
         // The chapter isn't named when it only repeats the book's title.
         QCOMPARE(item(window->contentItem(), "chapter")->property("text").toString(), QString());
         QTRY_VERIFY(backend.pageCount() > 0);
@@ -2358,7 +2358,7 @@ private slots:
                                    "10 min left in chapter"};
         for (const QString &text : shown) {
             QTest::keyClick(window, Qt::Key_P);
-            QCOMPARE(where->property("text").toString(), text);
+            QCOMPARE(where->property("place").toString(), text);
         }
 
         // The page's text stands as far from the top as from the footer:
@@ -2560,6 +2560,8 @@ private slots:
         QMetaObject::invokeMethod(prose, "select", Q_ARG(int, 0), Q_ARG(int, 5));
         QTest::keySequence(window, QKeySequence::Copy);
         QCOMPARE(QGuiApplication::clipboard()->text(), QString("Third"));
+        // The word that it was copied sits in the footer, where the place was.
+        QCOMPARE(where->property("text").toString(), QString("Copied"));
 
         // A PDF turns its pages with the arrows.
         backend.openFile(writePdf(files.path(), 3));
@@ -2568,7 +2570,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(backend.section(), 1);
         // A PDF has no words to time, so it shows its pages.
-        QCOMPARE(where->property("text").toString(), QString("Page 2 of 3"));
+        QCOMPARE(where->property("place").toString(), QString("Page 2 of 3"));
         QTest::keyClick(window, Qt::Key_I);
         QVERIFY(backend.tintPages());
         QTest::keyClick(window, Qt::Key_I);
@@ -2576,7 +2578,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_D);
         QVERIFY(backend.spread());
         QTRY_COMPARE(item(window->contentItem(), "spread")->childItems().size(), 3);
-        QCOMPARE(where->property("text").toString(), QString("Pages 2–3 of 3"));
+        QCOMPARE(where->property("place").toString(), QString("Pages 2–3 of 3"));
         QTest::keyClick(window, Qt::Key_Left);
         QCOMPARE(backend.section(), 0);
         QTest::keyClick(window, Qt::Key_D);

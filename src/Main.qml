@@ -47,10 +47,8 @@ ApplicationWindow {
     // What a dialog dims the window with: darker, never Material's own wash,
     // which a popup outside the window's Material theme paints pale gray.
     readonly property Component dimmer: Component {
-        // Fading in and out with the dialog, as Material's own does.
         Rectangle {
             color: Qt.rgba(0, 0, 0, theme.light ? 0.3 : 0.55)
-            Behavior on opacity { NumberAnimation { duration: 150 } }
         }
     }
     // The reading text, as a multiple of the desktop's text size.
@@ -114,6 +112,7 @@ ApplicationWindow {
             : Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
     }
     // The quiet edge that sets a panel or dialog apart, as in Plain and Folio.
+    readonly property color problemColor: theme.colors.red || theme.accent
     readonly property color edge: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
     // The panes stand a gap from the window's edges, flat as every Omarchy
     // surface is, with Hyprland's corners: square on Omarchy's default.
@@ -136,12 +135,10 @@ ApplicationWindow {
             GradientStop { position: 1; color: atTop ? Qt.rgba(win.panel.r, win.panel.g, win.panel.b, 0) : win.panel }
         }
     }
-    // How much of the window's sides the panes take, eased as they slide:
+    // How much of the window's sides the panes take:
     // the contents' at the start of a line's direction, the notebook's at its end.
     property real contentsInset: contents.visible ? contents.width : 0
     property real notebookInset: notebook.visible ? notebook.width : 0
-    Behavior on contentsInset { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-    Behavior on notebookInset { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     // Whether the window holds both panes with the text between them, uncovered.
     // Both open, the panes narrow, by up to a fifth, to keep the text between
     // them: the notebook no further than its filters' line, and the contents
@@ -671,7 +668,9 @@ ApplicationWindow {
         property: "turnProgress"
         from: 0
         to: 1
-        duration: win.turnKind === "flip" ? 420 : win.turnKind === "fade" ? 240 : win.turnKind === "cover" ? 300 : 260
+        // The book's one motion, and quick: Omarchy's apps keep the interface
+        // still, so a turn reads as the page moving and is over at once.
+        duration: win.turnKind === "flip" ? 300 : win.turnKind === "fade" ? 150 : win.turnKind === "cover" ? 220 : 180
         easing.type: win.turnKind === "flip" ? Easing.InOutSine : win.turnKind === "fade" ? Easing.InOutQuad : Easing.OutCubic
         onFinished: win.endTurn()
     }
@@ -981,7 +980,8 @@ ApplicationWindow {
             backend.close()
     }
 
-    Timer { id: toastTimer; interval: 1600; onTriggered: win.toast = "" }
+    // Long enough to read, as Omacut's and Signed's status lines give it.
+    Timer { id: toastTimer; interval: 4000; onTriggered: win.toast = "" }
 
     Connections {
         target: backend
@@ -2062,8 +2062,12 @@ ApplicationWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.min(implicitWidth, parent.width * 0.6)
                         horizontalAlignment: Text.AlignRight
-                        text: win.whereText()
-                        color: whereArea.containsMouse ? theme.foreground : win.muted
+                        // A word that something happened takes its place for a
+                        // moment, in the accent, as Omarchy's apps say it: in
+                        // the window's own line, never over the text.
+                        readonly property string place: win.whereText()
+                        text: win.toast !== "" ? win.toast : place
+                        color: win.toast !== "" ? theme.accent : whereArea.containsMouse ? theme.foreground : win.muted
                         elide: Text.ElideRight
                         // A click steps through what it shows, as P does.
                         MouseArea {
@@ -2099,9 +2103,11 @@ ApplicationWindow {
             width: Math.min(parent.width - 48, errorText.implicitWidth + 48)
             height: errorText.implicitHeight + 24
             visible: backend.error !== ""
-            radius: Math.min(6, theme.radius)
-            color: theme.colors.selection
-            border.color: theme.colors.red || theme.accent
+            // A problem stays until dismissed, in a band tinted with the
+            // theme's red, as Plain's and Folio's banners are.
+            radius: Math.min(4, theme.radius)
+            color: Qt.tint(theme.background, Qt.rgba(win.problemColor.r, win.problemColor.g, win.problemColor.b, 0.14))
+            border.color: win.problemColor
 
             Label {
                 id: errorText
@@ -2120,23 +2126,17 @@ ApplicationWindow {
             }
         }
 
-        // A short word that something happened, such as a copy.
-        Rectangle {
+        // In the library, which has no footer, the same word sits where the
+        // footer's would, at the end of the bottom line.
+        Label {
             objectName: "toast"
-            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.right: parent.right
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 56
-            width: toastText.implicitWidth + 32
-            height: toastText.implicitHeight + 16
-            visible: win.toast !== "" && backend.error === ""
-            radius: Math.min(6, theme.radius)
-            color: theme.colors.selection
-
-            Label {
-                id: toastText
-                anchors.centerIn: parent
-                text: win.toast
-            }
+            anchors.rightMargin: 24
+            anchors.bottomMargin: Math.round(win.uiSize * 0.8)
+            visible: win.toast !== "" && !backend.open && backend.error === ""
+            text: win.toast
+            color: theme.accent
         }
     }
 
@@ -2146,6 +2146,9 @@ ApplicationWindow {
     Popup {
         id: selectionBar
         objectName: "selectionBar"
+        // There and gone at once, as in Plain and Folio.
+        enter: Transition {}
+        exit: Transition {}
         property int highlight: -1
         // Whether it opened on a highlight already kept, rather than on words
         // just chosen: fixed as it opens, so choosing a color or Note, which
@@ -2243,6 +2246,9 @@ ApplicationWindow {
     Popup {
         id: noteEditor
         objectName: "noteEditor"
+        // There and gone at once, as in Plain and Folio.
+        enter: Transition {}
+        exit: Transition {}
         property int index: -1
         function edit(at) {
             index = at
@@ -2327,6 +2333,9 @@ ApplicationWindow {
     Popup {
         id: lookup
         objectName: "lookup"
+        // There and gone at once, as in Plain and Folio.
+        enter: Transition {}
+        exit: Transition {}
         property string word: ""
         property string definition: ""
         property bool waiting: false
@@ -2421,6 +2430,9 @@ ApplicationWindow {
     Popup {
         id: settings
         objectName: "settings"
+        // There and gone at once, as in Plain and Folio.
+        enter: Transition {}
+        exit: Transition {}
         x: Math.round((win.width - width) / 2)
         // Over the footer, so no half-line peeks out beneath it.
         y: win.height - height - 8
@@ -2575,6 +2587,9 @@ ApplicationWindow {
     Popup {
         id: note
         objectName: "note"
+        // There and gone at once, as in Plain and Folio.
+        enter: Transition {}
+        exit: Transition {}
         property string html: ""
         property string link: ""
         // A highlight's own note, by its index, rather than the book's note.
@@ -2801,12 +2816,8 @@ ApplicationWindow {
         topPadding: win.paneGap + 12
         bottomPadding: win.paneGap + 12
         background: PaneCard {}
-        enter: Transition {
-            NumberAnimation { property: "x"; from: win.rightToLeft ? win.width : -contents.width; to: win.rightToLeft ? win.width - contents.width : 0; duration: 180; easing.type: Easing.OutCubic }
-        }
-        exit: Transition {
-            NumberAnimation { property: "x"; to: win.rightToLeft ? win.width : -contents.width; duration: 150; easing.type: Easing.InCubic }
-        }
+        enter: Transition {}
+        exit: Transition {}
         // The list takes the keys as the pane starts to appear, not once its
         // opening animation ends, or a key pressed right after T is lost.
         onAboutToShow: {
@@ -3013,12 +3024,8 @@ ApplicationWindow {
         topPadding: win.paneGap + 12
         bottomPadding: win.paneGap + 12
         background: PaneCard {}
-        enter: Transition {
-            NumberAnimation { property: "x"; from: win.rightToLeft ? -notebook.width : win.width; to: win.rightToLeft ? 0 : win.width - notebook.width; duration: 180; easing.type: Easing.OutCubic }
-        }
-        exit: Transition {
-            NumberAnimation { property: "x"; to: win.rightToLeft ? -notebook.width : win.width; duration: 150; easing.type: Easing.InCubic }
-        }
+        enter: Transition {}
+        exit: Transition {}
         onAboutToShow: {
             noteList.currentIndex = 0
             if (!quiet)
@@ -3238,6 +3245,9 @@ ApplicationWindow {
     Popup {
         id: skim
         objectName: "skim"
+        // There and gone at once, as in Plain and Folio.
+        enter: Transition {}
+        exit: Transition {}
         property int page: 1
         readonly property bool counted: !backend.paged && backend.pageCount > 0
         readonly property int pages: counted ? backend.pageCount : backend.sectionCount
@@ -3511,6 +3521,9 @@ ApplicationWindow {
     Dialog {
         id: passwordDialog
         objectName: "passwordDialog"
+        // There and gone at once, as in Plain and Folio.
+        enter: Transition {}
+        exit: Transition {}
         anchors.centerIn: Overlay.overlay
         modal: true
         Overlay.modal: win.dimmer
@@ -3587,6 +3600,9 @@ ApplicationWindow {
     Popup {
         id: help
         objectName: "help"
+        // There and gone at once, as in Plain and Folio.
+        enter: Transition {}
+        exit: Transition {}
         anchors.centerIn: Overlay.overlay
         modal: true
         Overlay.modal: win.dimmer
