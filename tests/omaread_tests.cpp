@@ -2643,6 +2643,11 @@ private slots:
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');
         QTRY_VERIFY(help->property("opened").toBool());
+        // ? puts it away as it brought it.
+        QTest::keyClick(window, '?');
+        QTRY_VERIFY(!help->property("visible").toBool());
+        QTest::keyClick(window, '?');
+        QTRY_VERIFY(help->property("opened").toBool());
         // A Material popup animates out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());

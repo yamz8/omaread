@@ -116,6 +116,9 @@ Popup {
     modal: true
     Overlay.modal: win.dimmer
     focus: true
+    // A modal popup keeps the window's shortcuts from the keys, so ? is
+    // here again to put it away.
+    Shortcut { sequence: "?"; enabled: help.opened; onActivated: help.close() }
     padding: 24
     background: DialogBackground {}
 

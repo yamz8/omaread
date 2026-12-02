@@ -930,7 +930,7 @@ ApplicationWindow {
         function onPasswordChanged() { if (backend.passwordFor !== "") passwordDialog.open() }
     }
 
-    Shortcut { sequence: "?"; enabled: !win.busy || help.opened; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "?"; enabled: !win.busy; onActivated: help.open() }
     Shortcut { sequence: "Q"; enabled: !win.busy; onActivated: Qt.quit() }
     Shortcut { sequence: "O"; enabled: !win.busy; onActivated: backend.pickFile() }
     Shortcut { sequence: "F"; enabled: !win.busy; onActivated: win.visibility === Window.FullScreen ? win.showNormal() : win.showFullScreen() }
@@ -1347,23 +1347,14 @@ ApplicationWindow {
                         color: win.muted
                         wrapMode: Text.Wrap
                     }
-                    Button {
+                    // The family's own button, drawn in the theme's accent.
+                    DialogButton {
                         id: openButton
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Open…")
-                        highlighted: true
-                        Material.roundedScale: theme.radius
+                        primary: true
                         focusPolicy: Qt.NoFocus
                         onClicked: backend.pickFile()
-                        // A highlighted button colors its caption by Material's
-                        // own rule, which can't read on every accent.
-                        contentItem: Label {
-                            text: openButton.text
-                            font: openButton.font
-                            color: theme.accentForeground
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
                     }
                 }
             }
@@ -2697,7 +2688,8 @@ ApplicationWindow {
                             color: win.muted
                             font.pixelSize: Math.round(win.uiSize * 6 / 7)
                             elide: Text.ElideRight
-                            visible: text !== ""
+                            // A PDF's bookmark is its page's name already.
+                            visible: text !== "" && text !== noteRow.modelData.text
                         }
                         Label {
                             Layout.fillWidth: true
