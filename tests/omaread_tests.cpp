@@ -1976,7 +1976,7 @@ private slots:
         QTRY_VERIFY(!bar->property("visible").toBool());
         // With a note on it, resting the pointer on the highlight shows the
         // note in a card, whose Edit opens the editor.
-        const QPoint away(10, window->height() / 2);
+        const QPoint away(window->width() - 10, window->height() / 2);
         backend.setHighlightNote(0, "Who keeps the light.");
         QObject *note = window->findChild<QObject *>("note");
         QTest::mouseMove(window, away);
@@ -2411,13 +2411,14 @@ private slots:
         QTest::keyClick(window, Qt::Key_Home);
         QCOMPARE(backend.section(), 0);
 
-        // The contents choose a chapter with Down and Enter.
+        // T opens the contents in a dialog over the page, which stays put;
+        // Down and Enter choose a chapter and close it.
         auto *contents = window->findChild<QObject *>("contents");
         auto *column = item(window->contentItem(), "prose");
         const double columnWidth = column->width(), columnX = column->x();
         QTest::keyClick(window, Qt::Key_T);
         QTRY_VERIFY(contents->property("opened").toBool());
-        QVERIFY(backend.sidebar());
+        QCOMPARE(column->x(), columnX);
         // Home and End move in the list, not the book.
         auto *chapters = window->findChild<QObject *>("chapters");
         QTest::keyClick(window, Qt::Key_End);
@@ -2425,72 +2426,32 @@ private slots:
         QCOMPARE(chapters->property("currentIndex").toInt(), chapters->property("count").toInt() - 1);
         QTest::keyClick(window, Qt::Key_Home);
         QCOMPARE(chapters->property("currentIndex").toInt(), 0);
-        // The book reads on beside it: the reading keys aren't the list's.
+        // The page's keys wait while it's open.
         const double scale = backend.textScale();
         QTest::keyClick(window, Qt::Key_Plus);
-        QVERIFY(backend.textScale() > scale);
-        QTest::keyClick(window, Qt::Key_Minus);
         QCOMPARE(backend.textScale(), scale);
         QVERIFY(contents->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Return);
         QCOMPARE(backend.section(), 2);
-        // The sidebar takes the window's side without narrowing the text,
-        // which moves over when there's room for it.
-        QCOMPARE(column->width(), columnWidth);
-        const double side = contents->property("width").toDouble();
-        if (window->width() - side >= columnWidth + 32)
-            QTRY_VERIFY(column->x() >= side);
-        else
-            QTRY_VERIFY(column->x() >= columnX);
-        // The notebook opens at the other side, the text between the two,
-        // and the keys go to it; closing it gives them back to the contents.
-        auto *notebook = window->findChild<QObject *>("notebook");
-        const int wide = window->width();
-        const int panes = contents->property("width").toInt() * 2;
-        window->setWidth(panes + 900);
-        QTRY_VERIFY(window->property("roomForBoth").toBool());
-        const double betweenWidth = column->width();
-        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
-        QTRY_VERIFY(notebook->property("opened").toBool());
-        QVERIFY(contents->property("visible").toBool());
-        QVERIFY(backend.notebookShown());
-        QCOMPARE(column->width(), betweenWidth);
-        QTRY_VERIFY(column->x() >= panes / 2);
-        QVERIFY(column->x() + betweenWidth <= window->width() - panes / 2);
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!notebook->property("visible").toBool());
-        QVERIFY(!backend.notebookShown());
-        QVERIFY(contents->property("visible").toBool());
-        // A window too narrow for both: opening one closes the other, which
-        // comes back when it widens, the keys staying where they were.
-        // A little narrower than both at full width: the panes narrow to
-        // keep the text between them, uncovered.
-        const int least = window->property("contentsLeast").toInt() + window->property("notebookLeast").toInt();
-        QVERIFY(least < panes);
-        window->setWidth(least + int(betweenWidth) + 34);
-        QTRY_VERIFY(window->property("roomForBoth").toBool());
-        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
-        QTRY_VERIFY(notebook->property("opened").toBool());
-        QVERIFY(contents->property("visible").toBool());
-        QTRY_VERIFY(column->x() >= contents->property("width").toDouble());
-        QTRY_VERIFY(column->x() + betweenWidth <= window->width() - notebook->property("width").toDouble());
-        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
-        QTRY_VERIFY(!notebook->property("visible").toBool());
-        window->setWidth(least + int(betweenWidth) - 40);
-        QTRY_VERIFY(!window->property("roomForBoth").toBool());
-        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
-        QTRY_VERIFY(notebook->property("opened").toBool());
         QTRY_VERIFY(!contents->property("visible").toBool());
-        QVERIFY(backend.sidebar());
-        window->setWidth(panes + 900);
+        QCOMPARE(column->width(), columnWidth);
+        QTRY_COMPARE(column->x(), columnX);
+        // Over the notebook, it goes first with Escape, then the notebook.
+        auto *notebook = window->findChild<QObject *>("notebook");
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(notebook->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_T);
         QTRY_VERIFY(contents->property("opened").toBool());
         QVERIFY(notebook->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!contents->property("visible").toBool());
+        QVERIFY(notebook->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!notebook->property("visible").toBool());
-        window->setWidth(wide);
-        // The chapter's name, at the start of the footer, closes and opens it by mouse.
+        // The chapter's name, at the start of the footer, opens it by mouse,
+        // and a click outside closes it.
         auto *chapter = item(window->contentItem(), "chapter");
         QVERIFY(chapter);
         QVERIFY(!chapter->property("text").toString().isEmpty());
@@ -2505,15 +2466,15 @@ private slots:
         };
         QTRY_VERIFY(aligned());
         QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
-        QTRY_VERIFY(!contents->property("visible").toBool());
-        QTRY_VERIFY(aligned());
-        QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
         QTRY_VERIFY(contents->property("opened").toBool());
         QTRY_VERIFY(aligned());
-        // Escape closes it, gives the page its keys back, and is remembered.
+        QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
+        QTRY_VERIFY(!contents->property("visible").toBool());
+        // Opened again, Escape puts it away and gives the page its keys back.
+        QTest::keyClick(window, Qt::Key_T);
+        QTRY_VERIFY(contents->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!contents->property("visible").toBool());
-        QVERIFY(!backend.sidebar());
         QTest::keyClick(window, Qt::Key_BracketLeft);
         QCOMPARE(backend.section(), 1);
         QTest::keyClick(window, Qt::Key_BracketRight);

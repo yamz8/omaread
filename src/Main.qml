@@ -71,7 +71,7 @@ ApplicationWindow {
                                  // From the moment it appears, not once its opening animation ends,
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
-                                 || lookup.visible
+                                 || lookup.visible || contents.visible
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
     // A pane's list has the keys: Home, End and the page keys move in it.
@@ -118,13 +118,11 @@ ApplicationWindow {
     // The quiet edge that sets a panel or dialog apart, as in Plain and Folio.
     readonly property color problemColor: theme.colors.red || theme.accent
     readonly property color edge: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
-    // The panes lie straight on the page, in its margins beside the text,
-    // with nothing drawn around them. Where the window is too narrow and a
-    // pane has to lie over the text or a page, it takes the theme's panel
-    // color and an edge, so the words under it read as covered, not cut.
+    // The notebook lies straight on the page, in its margin beside the text,
+    // with nothing drawn around it. Where the window is too narrow and it has
+    // to lie over the text or a page, it takes the theme's panel color and an
+    // edge, so the words under it read as covered, not cut.
     readonly property int paneGap: 0
-    readonly property color contentsFill: contentsOver ? panel : theme.background
-    readonly property bool contentsOver: paneOver(win.rightToLeft ? "right" : "left", contentsInset)
     readonly property bool notebookOver: paneOver(win.rightToLeft ? "left" : "right", notebookInset)
     function paneOver(side, inset) {
         if (inset <= 0)
@@ -147,65 +145,11 @@ ApplicationWindow {
             color: win.edge
         }
     }
-    // Over the end of a list that runs on, so no row is cut in two.
-    component ListFade: Rectangle {
-        required property bool atTop
-        height: Math.round(win.uiSize * 2)
-        gradient: Gradient {
-            GradientStop { position: 0; color: atTop ? win.contentsFill : Qt.rgba(win.contentsFill.r, win.contentsFill.g, win.contentsFill.b, 0) }
-            GradientStop { position: 1; color: atTop ? Qt.rgba(win.contentsFill.r, win.contentsFill.g, win.contentsFill.b, 0) : win.contentsFill }
-        }
-    }
-    // How much of the window's sides the panes take:
-    // the contents' at the start of a line's direction, the notebook's at its end.
-    property real contentsInset: contents.visible ? contents.width : 0
+    // How much of the window's end side the notebook takes. The contents
+    // come as a card over the page, which takes none.
     property real notebookInset: notebook.visible ? notebook.width : 0
-    // Whether the window holds both panes with the text between them, uncovered.
-    // Both open, the panes narrow, by up to a fifth, to keep the text between
-    // them: the notebook no further than its filters' line, and the contents
-    // taking what the notebook leaves.
-    readonly property real paneNeed: backend.paged ? width * 0.4 : prose.width + 32
     readonly property int paneFull: Math.min(Math.round(uiSize * 20), width - 48)
-    readonly property int contentsLeast: Math.round(paneFull * 0.8)
-    readonly property int notebookLeast: Math.min(paneFull, Math.max(contentsLeast, notebook.filtersWidth))
-    readonly property bool roomForBoth: width - contentsLeast - notebookLeast >= paneNeed
-    readonly property bool bothPanes: contents.visible && notebook.visible
-    readonly property int notebookWidth: bothPanes
-                                         ? Math.max(notebookLeast, Math.min(paneFull, Math.floor((width - paneNeed) / 2)))
-                                         : paneFull
-    readonly property int contentsWidth: bothPanes
-                                         ? Math.max(contentsLeast, Math.min(paneFull, Math.floor(width - paneNeed - notebookWidth)))
-                                         : paneFull
-    // A pane never covers the text: opening one where both don't fit closes
-    // the other, which comes back once the window has room for it again.
-    function openPane(pane, other) {
-        pane.bumped = false
-        if (other.visible && !roomForBoth) {
-            other.bumped = true
-            other.close()
-        }
-        pane.open()
-    }
-    onRoomForBothChanged: {
-        if (!backend.open)
-            return
-        if (!roomForBoth && contents.visible && notebook.visible) {
-            // The one without the keys makes way.
-            const other = noteList.activeFocus ? contents : notebook
-            other.bumped = true
-            other.close()
-        } else if (roomForBoth) {
-            // Whatever had the keys keeps them: a popup takes them as it opens.
-            const keys = noteList.activeFocus ? noteList : chapters.activeFocus ? chapters : view
-            for (const pane of [contents, notebook])
-                if (pane.bumped && !pane.visible) {
-                    pane.bumped = false
-                    pane.quiet = true
-                    pane.keysTo = keys
-                    pane.open()
-                }
-        }
-    }
+    readonly property int notebookWidth: paneFull
     // A pane closing gives the keys to the other one still open, or the page.
     function giveKeysBack() {
         if (contents.visible)
@@ -1011,15 +955,10 @@ ApplicationWindow {
         // for it, a jump to a chapter's start landed as far down as the place left.
         function onBookChanged() {
             win.restoring = true; win.panelView = false; win.zoom = 1; win.finding = false; win.screenStarted = Date.now(); Qt.callLater(win.restore)
-            // The contents sidebar comes back with the next book, as it was left.
+            // The notebook comes back with the next book, as it was left.
             if (backend.open) {
-                if (backend.sidebar)
-                    Qt.callLater(contents.open)
-                // Both, where they fit; the notebook waits for room otherwise.
-                if (backend.notebookShown && (!backend.sidebar || win.roomForBoth))
+                if (backend.notebookShown)
                     Qt.callLater(notebook.open)
-                else if (backend.notebookShown)
-                    notebook.bumped = true
             } else {
                 contents.close()
                 notebook.close()
@@ -1047,7 +986,7 @@ ApplicationWindow {
             if (notebook.visible && (noteList.activeFocus || !contents.visible))
                 notebook.toggle()
             else if (contents.visible)
-                contents.toggle()
+                contents.close()
             else
                 win.leave()
         }
@@ -1119,7 +1058,7 @@ ApplicationWindow {
     Shortcut { sequences: ["Return", "Enter"]; enabled: win.reading && win.chosenLink !== null && !win.listKeys; onActivated: win.openChosenLink() }
     Shortcut { sequences: ["Backspace", "Alt+Left"]; enabled: win.reading && backend.canGoBack; onActivated: win.goBack() }
     Shortcut { sequences: ["Shift+Backspace", "Alt+Right"]; enabled: win.reading && backend.canGoForward; onActivated: win.goForward() }
-    Shortcut { sequence: "T"; enabled: backend.open && !win.busy; onActivated: contents.toggle() }
+    Shortcut { sequence: "T"; enabled: backend.open && (!win.busy || contents.visible); onActivated: contents.toggle() }
     Shortcut { sequence: "Ctrl+N"; enabled: backend.open && !win.busy; onActivated: notebook.toggle() }
     Shortcut { sequence: "G"; enabled: win.reading; onActivated: skim.open() }
     Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.shelfKeys && backend.library.length > 0; onActivated: shelfSearch.forceActiveFocus() }
@@ -1680,8 +1619,8 @@ ApplicationWindow {
                                 // the page count, so on a narrow window a pane lies over it.
                                 x: {
                                     // The panes' sides as they are on screen.
-                                    const left = win.rightToLeft ? win.notebookInset : win.contentsInset
-                                    const right = win.rightToLeft ? win.contentsInset : win.notebookInset
+                                    const left = win.rightToLeft ? win.notebookInset : 0
+                                    const right = win.rightToLeft ? 0 : win.notebookInset
                                     const between = left + (view.width - left - right - width) / 2
                                     return Math.max(Math.min(between, view.width - width - 16), Math.min(16, (view.width - width) / 2))
                                 }
@@ -2043,11 +1982,11 @@ ApplicationWindow {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    // Between the panes, which run the window's full height;
-                    // mirroring swaps the two sides with them. Its corners sit
+                    // Beside the notebook, which runs the window's full height;
+                    // mirroring swaps the sides with it. Its corners sit
                     // about as far from the sides as its text is from the bottom.
                     readonly property int edge: Math.round((height - 12) / 2)
-                    anchors.leftMargin: edge + win.contentsInset
+                    anchors.leftMargin: edge
                     anchors.rightMargin: edge + win.notebookInset
                     height: Math.round(win.uiSize * 2.3)
 
@@ -2478,94 +2417,47 @@ ApplicationWindow {
         }
     }
 
-    // As Kindle's desktop app has them: the contents in a pane at the window's
-    // left (T) and the notebook, bookmarks, highlights and notes in reading
-    // order, in one at its right (Ctrl+N), each its full height and either or
-    // both open with the page between them. Up and Down choose, Enter goes
-    // there and leaves the pane open, Escape or the pane's key closes it.
+    // The contents, in a dialog over the page like the rest of the family's:
+    // T, or the chapter's name in the footer, opens it on the chapter being
+    // read. Up and Down choose, Enter goes there, and Escape, T or a click
+    // outside puts it away.
     Popup {
         id: contents
         objectName: "contents"
-        // Closed to make room for the notebook, and to come back with room.
-        property bool bumped: false
-        // Opened again by the window's room, not by the reader: the keys stay
-        // where they are, given back here once it has opened.
-        property bool quiet: false
-        property Item keysTo: null
-        onOpened: if (keysTo) { keysTo.forceActiveFocus(); keysTo = null }
-        // The pane's key and Escape remember the choice; leaving a book
-        // closes it without.
-        function toggle() {
-            backend.sidebar = !visible
-            bumped = false
-            visible ? close() : win.openPane(contents, notebook)
-        }
-        x: win.rightToLeft ? win.width - width : 0
-        y: 0
-        width: win.contentsWidth
-        height: win.height
-        modal: false
-        dim: false
+        function toggle() { visible ? close() : open() }
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(Math.round(win.uiSize * 26), win.width - 48)
+        height: Math.min(implicitHeight, Math.round(win.height * 0.75))
+        modal: true
         focus: true
-        // Clicking the page keeps it open: words are chosen there to highlight.
-        closePolicy: Popup.NoAutoClose
-        padding: win.paneGap + 10
-        topPadding: win.paneGap + 12
-        bottomPadding: win.paneGap + 12
-        background: PaneCard { over: win.contentsOver; textOnRight: !win.rightToLeft }
+        // No title: the list is plainly the contents, and says so to a screen reader.
+        padding: 12
+        Overlay.modal: win.dimmer
+        background: DialogBackground {}
         enter: Transition {}
         exit: Transition {}
-        // The list takes the keys as the pane starts to appear, not once its
-        // opening animation ends, or a key pressed right after T is lost.
         onAboutToShow: {
             chapters.currentIndex = Math.max(0, backend.tocIndex)
             chapters.positionViewAtIndex(chapters.currentIndex, ListView.Center)
-            if (!quiet)
-                chapters.forceActiveFocus()
-            quiet = false
+            chapters.forceActiveFocus()
         }
         onClosed: win.giveKeysBack()
 
         function choose(index) {
+            close()
             backend.goToEntry(index)
             win.hintBack()
             Qt.callLater(win.restore)
         }
-        // The first page of a section, as the footer counts them, or "" while
-        // they're being counted.
         function pageOf(section) {
             if (backend.paged)
                 return win.number(section + 1)
             return backend.pageCount > 0 ? win.number(backend.pageAt(section, 0)) : ""
         }
-        // Whether a bookmark lies in the chapter that starts at entry index.
-        function marked(index) {
-            // A row can outlive its book's contents for a moment as another opens.
-            if (index < 0 || index >= backend.toc.length)
-                return false
-            const from = backend.toc[index].section
-            const to = index + 1 < backend.toc.length ? backend.toc[index + 1].section : backend.sectionCount
-            return backend.bookmarks.some(b => b.section >= from && (b.section < to || (to === from && b.section === from)))
-        }
-
-        ListFade {
-            atTop: true
-            z: 1
-            width: chapters.width
-            y: chapters.y
-            visible: chapters.visible && !chapters.atYBeginning
-        }
-        ListFade {
-            atTop: false
-            z: 1
-            width: chapters.width
-            y: chapters.y + chapters.height - height
-            visible: chapters.visible && !chapters.atYEnd
-        }
         ColumnLayout {
             anchors.fill: parent
             spacing: 12
-            Keys.onEscapePressed: contents.toggle()
+            Keys.onEscapePressed: contents.close()
             // A popup doesn't inherit the window's mirroring.
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
@@ -2583,20 +2475,19 @@ ApplicationWindow {
                 Accessible.name: qsTr("Contents")
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                implicitHeight: contentHeight
                 visible: count > 0
                 clip: true
                 model: backend.toc
                 highlightMoveDuration: 0
-                ScrollBar.vertical: ScrollBar {}
                 Keys.onReturnPressed: contents.choose(currentIndex)
                 Keys.onEnterPressed: contents.choose(currentIndex)
                 Keys.onPressed: event => event.accepted = win.moveList(chapters, event)
 
                 // A part, or anything holding chapters, is a quiet heading
-                // above them, in spaced capitals; a chapter is a row, its page
-                // at the end. The chapter being read is in the accent's color,
-                // marked at its start; the one the keys or the pointer are on
-                // is tinted.
+                // above them, in spaced capitals; a chapter is its name. The
+                // chapter being read is in the accent's color; the one the keys
+                // or the pointer are on is tinted.
                 delegate: Item {
                     id: chapter
                     required property int index
@@ -2618,15 +2509,6 @@ ApplicationWindow {
                         color: (chapter.ListView.isCurrentItem && chapters.activeFocus) || pointer.hovered
                                ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.07) : "transparent"
                     }
-                    Rectangle {
-                        visible: chapter.reading
-                        x: 0
-                        width: 2
-                        height: Math.round(win.uiSize * 1.1)
-                        radius: 1
-                        anchors.verticalCenter: line.verticalCenter
-                        color: theme.accent
-                    }
                     RowLayout {
                         id: line
                         anchors.fill: parent
@@ -2645,20 +2527,6 @@ ApplicationWindow {
                             color: chapter.reading ? theme.accent
                                    : chapter.heading || chapter.modelData.front ? win.muted : theme.foreground
                             elide: Text.ElideRight
-                        }
-                        // A bookmark somewhere in this chapter.
-                        Rectangle {
-                            visible: contents.marked(chapter.index)
-                            implicitWidth: 5
-                            implicitHeight: 5
-                            radius: 2.5
-                            color: theme.accent
-                        }
-                        Label {
-                            text: contents.pageOf(chapter.modelData.section)
-                            color: win.muted
-                            font.family: win.mono
-                            font.pixelSize: Math.round(win.uiSize * 0.8)
                         }
                     }
                     HoverHandler {
@@ -2699,14 +2567,15 @@ ApplicationWindow {
             filter === "all" || (filter === "bookmarks" ? m.kind === "bookmark"
                                 : filter === "notes" ? m.kind === "highlight" && m.note !== ""
                                 : m.kind === "highlight"))
-        property bool bumped: false
         property bool quiet: false
-        property Item keysTo: null
-        onOpened: if (keysTo) { keysTo.forceActiveFocus(); keysTo = null }
         function toggle() {
             backend.notebookShown = !visible
-            bumped = false
-            visible ? close() : win.openPane(notebook, contents)
+            if (visible) {
+                close()
+            } else {
+                contents.close()
+                open()
+            }
         }
         x: win.rightToLeft ? 0 : win.width - width
         y: 0
