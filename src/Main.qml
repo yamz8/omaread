@@ -65,13 +65,12 @@ ApplicationWindow {
     readonly property int columnChars: backend.columnWidth === "narrow" ? 28 : backend.columnWidth === "wide" ? 42 : 34
 
     // Single-key shortcuts rest while a popup or the search field has the keyboard.
-    // The panes aren't among them: the book reads on beside them, as in
-    // Kindle, and only the keys their lists use stay with the lists.
+    // The contents and the notebook are dialogs too, keeping the keys their lists use.
     readonly property bool busy: help.opened || skim.visible || passwordDialog.opened || forgetDialog.visible
                                  // From the moment it appears, not once its opening animation ends,
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
-                                 || lookup.visible || contents.visible
+                                 || lookup.visible || contents.visible || notebook.visible
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
     // A pane's list has the keys: Home, End and the page keys move in it.
@@ -106,7 +105,6 @@ ApplicationWindow {
                        + footerMetrics.ascent - footerMetrics.tightBoundingRect("H").height
         return Math.max(0, Math.round((over + belowInk + footer - aboveCaps) / 2))
     }
-    readonly property bool panes: contents.visible || notebook.visible
     // Panels a shade apart from the page, in the theme's own color for them,
     // as Omarchy's other apps use it: lighter_background, or, where a theme
     // has none or gives the page's own, the page moved a little toward the text.
@@ -118,47 +116,8 @@ ApplicationWindow {
     // The quiet edge that sets a panel or dialog apart, as in Plain and Folio.
     readonly property color problemColor: theme.colors.red || theme.accent
     readonly property color edge: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
-    // The notebook lies straight on the page, in its margin beside the text,
-    // with nothing drawn around it. Where the window is too narrow and it has
-    // to lie over the text or a page, it takes the theme's panel color and an
-    // edge, so the words under it read as covered, not cut.
-    readonly property int paneGap: 0
-    readonly property bool notebookOver: paneOver(win.rightToLeft ? "left" : "right", notebookInset)
-    function paneOver(side, inset) {
-        if (inset <= 0)
-            return false
-        if (backend.paged)
-            return true
-        return side === "left" ? inset > prose.x : view.width - inset < prose.x + prose.width
-    }
-    component PaneCard: Rectangle {
-        property bool over: false
-        // Which side the text is on, for the edge between them.
-        property bool textOnRight: true
-        color: over ? win.panel : theme.background
-        Rectangle {
-            visible: parent.over
-            width: 1
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            x: parent.textOnRight ? parent.width - 1 : 0
-            color: win.edge
-        }
-    }
-    // How much of the window's end side the notebook takes. The contents
-    // come as a card over the page, which takes none.
-    property real notebookInset: notebook.visible ? notebook.width : 0
-    readonly property int paneFull: Math.min(Math.round(uiSize * 20), width - 48)
-    readonly property int notebookWidth: paneFull
-    // A pane closing gives the keys to the other one still open, or the page.
-    function giveKeysBack() {
-        if (contents.visible)
-            chapters.forceActiveFocus()
-        else if (notebook.visible)
-            noteList.forceActiveFocus()
-        else
-            view.forceActiveFocus()
-    }
+    // A dialog closing gives the keys back to the page.
+    function giveKeysBack() { view.forceActiveFocus() }
     readonly property bool browsing: !backend.open && !busy && settled
     readonly property bool shelfKeys: browsing && !shelfSearch.activeFocus
 
@@ -955,11 +914,7 @@ ApplicationWindow {
         // for it, a jump to a chapter's start landed as far down as the place left.
         function onBookChanged() {
             win.restoring = true; win.panelView = false; win.zoom = 1; win.finding = false; win.screenStarted = Date.now(); Qt.callLater(win.restore)
-            // The notebook comes back with the next book, as it was left.
-            if (backend.open) {
-                if (backend.notebookShown)
-                    Qt.callLater(notebook.open)
-            } else {
+            if (!backend.open) {
                 contents.close()
                 notebook.close()
             }
@@ -982,14 +937,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Escape"
         enabled: !win.busy
-        onActivated: {
-            if (notebook.visible && (noteList.activeFocus || !contents.visible))
-                notebook.toggle()
-            else if (contents.visible)
-                contents.close()
-            else
-                win.leave()
-        }
+        onActivated: win.leave()
     }
     Shortcut { sequences: [StandardKey.Copy]; enabled: backend.open; onActivated: win.copy() }
 
@@ -1058,8 +1006,8 @@ ApplicationWindow {
     Shortcut { sequences: ["Return", "Enter"]; enabled: win.reading && win.chosenLink !== null && !win.listKeys; onActivated: win.openChosenLink() }
     Shortcut { sequences: ["Backspace", "Alt+Left"]; enabled: win.reading && backend.canGoBack; onActivated: win.goBack() }
     Shortcut { sequences: ["Shift+Backspace", "Alt+Right"]; enabled: win.reading && backend.canGoForward; onActivated: win.goForward() }
-    Shortcut { sequence: "T"; enabled: backend.open && (!win.busy || contents.visible); onActivated: contents.toggle() }
-    Shortcut { sequence: "Ctrl+N"; enabled: backend.open && !win.busy; onActivated: notebook.toggle() }
+    Shortcut { sequence: "T"; enabled: backend.open && !win.busy; onActivated: contents.open() }
+    Shortcut { sequence: "Ctrl+N"; enabled: backend.open && !win.busy; onActivated: notebook.open() }
     Shortcut { sequence: "G"; enabled: win.reading; onActivated: skim.open() }
     Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.shelfKeys && backend.library.length > 0; onActivated: shelfSearch.forceActiveFocus() }
     Shortcut { sequences: ["/", StandardKey.Find]; enabled: backend.open && settled && !help.opened && !contents.visible && !notebook.visible && !skim.visible; onActivated: win.startFinding() }
@@ -1614,16 +1562,7 @@ ApplicationWindow {
                                 Accessible.name: backend.chapterLabel || backend.title
                                 readonly property int margin: 40
                                 visible: !backend.paged
-                                // Centered between the panes open beside it, as far as the
-                                // window allows. The text never changes width, and with it
-                                // the page count, so on a narrow window a pane lies over it.
-                                x: {
-                                    // The panes' sides as they are on screen.
-                                    const left = win.rightToLeft ? win.notebookInset : 0
-                                    const right = win.rightToLeft ? 0 : win.notebookInset
-                                    const between = left + (view.width - left - right - width) / 2
-                                    return Math.max(Math.min(between, view.width - width - 16), Math.min(16, (view.width - width) / 2))
-                                }
+                                x: (view.width - width) / 2
                                 y: margin + win.pageBalance
                                 width: Math.max(200, Math.min(view.width - 2 * 32, win.readingSize * win.columnChars))
                                 text: backend.text
@@ -1737,8 +1676,8 @@ ApplicationWindow {
                             objectName: "bookmarkRibbon"
                             anchors.top: parent.top
                             anchors.right: parent.right
-                            // At the page's corner, clear of the notebook beside it.
-                            anchors.rightMargin: 28 + win.notebookInset
+                            // At the page's corner.
+                            anchors.rightMargin: 28
                             width: 14
                             height: 26
                             visible: win.bookmarkHere
@@ -1982,12 +1921,10 @@ ApplicationWindow {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    // Beside the notebook, which runs the window's full height;
-                    // mirroring swaps the sides with it. Its corners sit
-                    // about as far from the sides as its text is from the bottom.
+                    // Its corners sit about as far from the sides as its text is from the bottom.
                     readonly property int edge: Math.round((height - 12) / 2)
                     anchors.leftMargin: edge
-                    anchors.rightMargin: edge + win.notebookInset
+                    anchors.rightMargin: edge
                     height: Math.round(win.uiSize * 2.3)
 
                     // As a printed book's running head: the chapter at the start
@@ -2458,6 +2395,9 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 12
             Keys.onEscapePressed: contents.close()
+            // A modal dialog keeps the window's shortcuts from the keys, so
+            // the one that opened it is here again to put it away.
+            Shortcut { sequence: "T"; enabled: contents.opened; onActivated: contents.close() }
             // A popup doesn't inherit the window's mirroring.
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
@@ -2567,45 +2507,34 @@ ApplicationWindow {
             filter === "all" || (filter === "bookmarks" ? m.kind === "bookmark"
                                 : filter === "notes" ? m.kind === "highlight" && m.note !== ""
                                 : m.kind === "highlight"))
-        property bool quiet: false
-        function toggle() {
-            backend.notebookShown = !visible
-            if (visible) {
-                close()
-            } else {
-                contents.close()
-                open()
-            }
-        }
-        x: win.rightToLeft ? 0 : win.width - width
-        y: 0
-        width: win.notebookWidth
-        height: win.height
-        modal: false
-        dim: false
+        function toggle() { visible ? close() : open() }
+        anchors.centerIn: Overlay.overlay
+        // Wider than the contents, for the words of a highlight and its
+        // note; of one height whatever it lists, so a filter doesn't move it,
+        // but only as tall as its message while the book has no marks.
+        width: Math.max(filtersWidth, Math.min(Math.round(win.uiSize * 30), win.width - 48))
+        height: backend.notebook.length === 0 ? implicitHeight
+                : Math.min(Math.round(win.uiSize * 34), Math.round(win.height * 0.75))
+        modal: true
         focus: true
-        // Clicking the page keeps it open: words are chosen there to highlight.
-        closePolicy: Popup.NoAutoClose
-        padding: win.paneGap + 10
-        topPadding: win.paneGap + 12
-        bottomPadding: win.paneGap + 12
-        background: PaneCard { over: win.notebookOver; textOnRight: win.rightToLeft }
+        padding: 12
+        Overlay.modal: win.dimmer
+        background: DialogBackground {}
         enter: Transition {}
         exit: Transition {}
         onAboutToShow: {
             noteList.currentIndex = 0
-            if (!quiet)
-                noteList.forceActiveFocus()
-            quiet = false
+            noteList.forceActiveFocus()
         }
         onFilterChanged: noteList.currentIndex = 0
         onClosed: win.giveKeysBack()
 
-        // A row: a bookmark or a highlight.
+        // A row: a bookmark or a highlight, gone to as the dialog closes.
         function choose(row) {
             const mark = marks[row]
             if (!mark)
                 return
+            close()
             if (mark.kind === "bookmark") {
                 backend.goToBookmark(mark.index)
                 Qt.callLater(win.restore)
@@ -2627,7 +2556,8 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             spacing: 12
-            Keys.onEscapePressed: notebook.toggle()
+            Keys.onEscapePressed: notebook.close()
+            Shortcut { sequence: "Ctrl+N"; enabled: notebook.opened; onActivated: notebook.close() }
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
@@ -2712,7 +2642,7 @@ ApplicationWindow {
                     width: ListView.view.width
                     height: highlightColumn.implicitHeight + 16
                     radius: Math.min(4, theme.radius)
-                    color: ListView.isCurrentItem && noteList.activeFocus
+                    color: (ListView.isCurrentItem && noteList.activeFocus) || notePointer.hovered
                            ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.07) : "transparent"
                     Accessible.role: Accessible.ListItem
                     Accessible.name: (noteRow.bookmark ? qsTr("Bookmark: %1").arg(noteRow.modelData.text) : noteRow.modelData.text)
@@ -2791,6 +2721,10 @@ ApplicationWindow {
                             maximumLineCount: 4
                             elide: Text.ElideRight
                         }
+                    }
+                    HoverHandler {
+                        id: notePointer
+                        cursorShape: Qt.PointingHandCursor
                     }
                     MouseArea {
                         anchors.fill: parent

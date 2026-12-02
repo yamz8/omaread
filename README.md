@@ -20,7 +20,7 @@ Like a printed book's running head, the footer names the part and chapter, "Part
 
 ## Finding your way
 
-`T`, or a click on the chapter's name in the footer, opens the contents in a dialog over the page, on the chapter being read; `Enter` goes to the one chosen. `Ctrl+N` opens the notebook at the window's right: your bookmarks, highlights and notes together in reading order, filtered by kind with `Tab`. It stays open as you jump from one place to the next, and the book reads on beside it, every key working but the arrows and `Enter` the list takes. It lies in the page's margin with nothing drawn around it; in a window too narrow for that, it lies over the edge of the text on a panel of its own. `G` skims the whole book a page or a chapter at a time, showing each page's first lines, and goes to a page by its number. `/` searches the book for words that begin with what you type, listing each match in the words around it. After any jump, through the contents, a link, a bookmark or a search, `Backspace` goes back to where you were. `Tab` steps through the links and note numbers on the page, for the keyboard.
+`T`, or a click on the chapter's name in the footer, opens the contents in a dialog over the page, on the chapter being read; `Enter` goes to the one chosen. `Ctrl+N` opens the notebook in a dialog of the same kind: your bookmarks, highlights and notes together in reading order, filtered by kind with `Tab`; `Enter` goes to the one chosen, and `Delete` removes it. `G` skims the whole book a page or a chapter at a time, showing each page's first lines, and goes to a page by its number. `/` searches the book for words that begin with what you type, listing each match in the words around it. After any jump, through the contents, a link, a bookmark or a search, `Backspace` goes back to where you were. `Tab` steps through the links and note numbers on the page, for the keyboard.
 
 ## Highlights and notes
 
@@ -67,7 +67,7 @@ omaread skill install               # teach coding agents to use these commands
 | Finding your way | |
 | --- | --- |
 | `T` | Contents, in a pane at the left |
-| `Ctrl+N` | Notebook: bookmarks, highlights and notes, in a pane at the right (`Tab` filters) |
+| `Ctrl+N` | Notebook: bookmarks, highlights and notes (`Tab` filters) |
 | `G` | Skim the book, or go to a page |
 | `/` `Ctrl+F`, `N` `Shift+N` | Find in the book, and the next or previous match |
 | `Backspace` `Shift+Backspace` | Back to where a jump left, and on again |

@@ -1721,7 +1721,7 @@ private slots:
         QVERIFY(backend.goBack());
         QCOMPARE(backend.section(), 1);
         // B marks the page, its corner shows it, and the notebook, Ctrl+N's
-        // pane, lists it: Enter goes there.
+        // dialog, lists it: Enter goes there and puts the dialog away.
         QTest::keyClick(window, Qt::Key_B);
         QCOMPARE(backend.bookmarks().size(), 1);
         QTRY_VERIFY(window->property("bookmarkHere").toBool());
@@ -1730,9 +1730,16 @@ private slots:
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QObject *notebook = window->findChild<QObject *>("notebook");
         QTRY_VERIFY(notebook->property("opened").toBool());
+        // While it's open the page keys wait, as for the contents.
+        const double scale = backend.textScale();
+        QTest::keyClick(window, Qt::Key_Plus);
+        QCOMPARE(backend.textScale(), scale);
         QTest::keyClick(window, Qt::Key_Return);
         QCOMPARE(backend.section(), 1);
+        QTRY_VERIFY(!notebook->property("visible").toBool());
         QTRY_VERIFY(window->property("bookmarkHere").toBool());
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(notebook->property("opened").toBool());
         // Tab steps through what it lists: highlights alone leave the
         // bookmark out, bookmarks alone bring it back.
         QTest::keyClick(window, Qt::Key_Tab);
@@ -1742,10 +1749,14 @@ private slots:
         QTest::keyClick(window, Qt::Key_Tab);
         QCOMPARE(notebook->property("filter").toString(), QString("bookmarks"));
         QCOMPARE(notebook->property("marks").toList().size(), 1);
-        // The pane stays beside the page until Ctrl+N closes it.
-        QVERIFY(notebook->property("visible").toBool());
+        // Ctrl+N puts it away again, and so does Escape.
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(!notebook->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(notebook->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!notebook->property("visible").toBool());
+        QVERIFY(backend.isOpen());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
@@ -2016,7 +2027,6 @@ private slots:
         QTRY_VERIFY(notebook->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_Return);
         QCOMPARE(backend.target(), 8);
-        QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!notebook->property("visible").toBool());
         // Looking a word up opens the dictionary's card, which says when
         // there is no dictionary rather than showing nothing.
@@ -2438,18 +2448,15 @@ private slots:
         QTRY_VERIFY(!contents->property("visible").toBool());
         QCOMPARE(column->width(), columnWidth);
         QTRY_COMPARE(column->x(), columnX);
-        // Over the notebook, it goes first with Escape, then the notebook.
+        // One dialog at a time: T waits while the notebook is open.
         auto *notebook = window->findChild<QObject *>("notebook");
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(notebook->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_T);
-        QTRY_VERIFY(contents->property("opened").toBool());
-        QVERIFY(notebook->property("visible").toBool());
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!contents->property("visible").toBool());
-        QVERIFY(notebook->property("visible").toBool());
+        QVERIFY(!contents->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!notebook->property("visible").toBool());
+        QCOMPARE(column->x(), columnX);
         // The chapter's name, at the start of the footer, opens it by mouse,
         // and a click outside closes it.
         auto *chapter = item(window->contentItem(), "chapter");
@@ -2469,6 +2476,11 @@ private slots:
         QTRY_VERIFY(contents->property("opened").toBool());
         QTRY_VERIFY(aligned());
         QTest::mouseClick(window, Qt::LeftButton, {}, onChapter());
+        QTRY_VERIFY(!contents->property("visible").toBool());
+        // T puts it away as it brought it.
+        QTest::keyClick(window, Qt::Key_T);
+        QTRY_VERIFY(contents->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_T);
         QTRY_VERIFY(!contents->property("visible").toBool());
         // Opened again, Escape puts it away and gives the page its keys back.
         QTest::keyClick(window, Qt::Key_T);
