@@ -105,6 +105,9 @@ ApplicationWindow {
         return Math.max(0, Math.round((over + belowInk + footer - aboveCaps) / 2))
     }
     readonly property bool panes: contents.visible || notebook.visible
+    // The panes lie a shade below the page, its edge their own, with no line
+    // drawn: darker than the page in a dark theme and in a light one.
+    readonly property color paneColor: Qt.tint(theme.background, Qt.rgba(0, 0, 0, theme.light ? 0.04 : 0.25))
     // How much of the window's sides the panes take, eased as they slide:
     // the contents' at the start of a line's direction, the notebook's at its end.
     property real contentsInset: contents.visible ? contents.width : 0
@@ -112,15 +115,21 @@ ApplicationWindow {
     Behavior on contentsInset { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     Behavior on notebookInset { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     // Whether the window holds both panes with the text between them, uncovered.
-    // Both open, the panes narrow, down to a fifth less, to keep the text
-    // between them.
+    // Both open, the panes narrow, by up to a fifth, to keep the text between
+    // them: the notebook no further than its filters' line, and the contents
+    // taking what the notebook leaves.
     readonly property real paneNeed: backend.paged ? width * 0.4 : prose.width + 32
     readonly property int paneFull: Math.min(Math.round(uiSize * 20), width - 48)
-    readonly property int paneLeast: Math.min(paneFull, Math.max(Math.round(paneFull * 0.8), notebook.filtersWidth))
-    readonly property bool roomForBoth: width - 2 * paneLeast >= paneNeed
-    readonly property int paneWidth: contents.visible && notebook.visible
-                                     ? Math.max(paneLeast, Math.min(paneFull, Math.floor((width - paneNeed) / 2)))
-                                     : paneFull
+    readonly property int contentsLeast: Math.round(paneFull * 0.8)
+    readonly property int notebookLeast: Math.min(paneFull, Math.max(contentsLeast, notebook.filtersWidth))
+    readonly property bool roomForBoth: width - contentsLeast - notebookLeast >= paneNeed
+    readonly property bool bothPanes: contents.visible && notebook.visible
+    readonly property int notebookWidth: bothPanes
+                                         ? Math.max(notebookLeast, Math.min(paneFull, Math.floor((width - paneNeed) / 2)))
+                                         : paneFull
+    readonly property int contentsWidth: bothPanes
+                                         ? Math.max(contentsLeast, Math.min(paneFull, Math.floor(width - paneNeed - notebookWidth)))
+                                         : paneFull
     // A pane never covers the text: opening one where both don't fit closes
     // the other, which comes back once the window has room for it again.
     function openPane(pane, other) {
@@ -2738,7 +2747,7 @@ ApplicationWindow {
         }
         x: win.rightToLeft ? win.width - width : 0
         y: 0
-        width: win.paneWidth
+        width: win.contentsWidth
         height: win.height
         modal: false
         dim: false
@@ -2748,14 +2757,7 @@ ApplicationWindow {
         padding: 16
         topPadding: 20
         background: Rectangle {
-            color: theme.background
-            // The edge toward the page.
-            Rectangle {
-                width: 1
-                height: parent.height
-                x: !win.rightToLeft ? parent.width - 1 : 0
-                color: theme.colors.selection
-            }
+            color: win.paneColor
         }
         enter: Transition {
             NumberAnimation { property: "x"; from: win.rightToLeft ? win.width : -contents.width; to: win.rightToLeft ? win.width - contents.width : 0; duration: 180; easing.type: Easing.OutCubic }
@@ -2912,7 +2914,7 @@ ApplicationWindow {
         }
         x: win.rightToLeft ? 0 : win.width - width
         y: 0
-        width: win.paneWidth
+        width: win.notebookWidth
         height: win.height
         modal: false
         dim: false
@@ -2922,14 +2924,7 @@ ApplicationWindow {
         padding: 16
         topPadding: 20
         background: Rectangle {
-            color: theme.background
-            // The edge toward the page.
-            Rectangle {
-                width: 1
-                height: parent.height
-                x: win.rightToLeft ? parent.width - 1 : 0
-                color: theme.colors.selection
-            }
+            color: win.paneColor
         }
         enter: Transition {
             NumberAnimation { property: "x"; from: win.rightToLeft ? -notebook.width : win.width; to: win.rightToLeft ? 0 : win.width - notebook.width; duration: 180; easing.type: Easing.OutCubic }

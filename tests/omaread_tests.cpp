@@ -2352,9 +2352,9 @@ private slots:
         // comes back when it widens, the keys staying where they were.
         // A little narrower than both at full width: the panes narrow to
         // keep the text between them, uncovered.
-        const int least = window->property("paneLeast").toInt();
-        QVERIFY(least < panes / 2);
-        window->setWidth(2 * least + int(betweenWidth) + 34);
+        const int least = window->property("contentsLeast").toInt() + window->property("notebookLeast").toInt();
+        QVERIFY(least < panes);
+        window->setWidth(least + int(betweenWidth) + 34);
         QTRY_VERIFY(window->property("roomForBoth").toBool());
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(notebook->property("opened").toBool());
@@ -2363,7 +2363,7 @@ private slots:
         QTRY_VERIFY(column->x() + betweenWidth <= window->width() - notebook->property("width").toDouble());
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(!notebook->property("visible").toBool());
-        window->setWidth(2 * least + int(betweenWidth) - 40);
+        window->setWidth(least + int(betweenWidth) - 40);
         QTRY_VERIFY(!window->property("roomForBoth").toBool());
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(notebook->property("opened").toBool());
