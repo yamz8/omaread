@@ -2501,11 +2501,12 @@ ApplicationWindow {
         function toggle() { visible ? close() : open() }
         anchors.centerIn: Overlay.overlay
         // Wider than the contents, for the words of a highlight and its
-        // note; of one height whatever it lists, so a filter doesn't move it,
-        // but only as tall as its message while the book has no marks.
+        // note; as tall as what it lists, up to most of the window. It grows
+        // while open but never shrinks, so a filter listing less doesn't move it.
         width: Math.max(filtersWidth, Math.min(Math.round(win.uiSize * 30), win.width - 48))
-        height: backend.notebook.length === 0 ? implicitHeight
-                : Math.min(Math.round(win.uiSize * 34), Math.round(win.height * 0.75))
+        property real tallest: 0
+        height: Math.min(Math.max(tallest, implicitHeight), Math.round(win.uiSize * 34), Math.round(win.height * 0.75))
+        onImplicitHeightChanged: if (visible) tallest = Math.max(tallest, implicitHeight)
         modal: true
         focus: true
         padding: 12
@@ -2514,6 +2515,7 @@ ApplicationWindow {
         enter: Transition {}
         exit: Transition {}
         onAboutToShow: {
+            tallest = implicitHeight
             noteList.currentIndex = 0
             noteList.forceActiveFocus()
         }
@@ -2605,6 +2607,7 @@ ApplicationWindow {
                 Accessible.name: qsTr("Notebook")
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                implicitHeight: contentHeight
                 visible: count > 0
                 clip: true
                 spacing: 4
@@ -2695,6 +2698,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignLeft
                             text: noteRow.modelData.text
+                            visible: text !== ""
                             font.family: prose.font.family
                             // A bookmark's page begins with these words; a highlight is them.
                             color: noteRow.bookmark ? win.muted : theme.foreground

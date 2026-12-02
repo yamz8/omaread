@@ -888,13 +888,15 @@ private slots:
             backend.openFile(path);
             QTRY_VERIFY(backend.isOpen());
             backend.goTo(1);
-            QVERIFY(backend.toggleBookmark(0, 1, "Two.  "));
+            // A picture's placeholder at the page's start isn't one of its words.
+            QVERIFY(backend.toggleBookmark(0, 1, QString(QChar::ObjectReplacementCharacter) + "\nTwo.  "));
             backend.goTo(0);
             QVERIFY(backend.toggleBookmark(0.2, 0.5, "One."));
             // In reading order, with the first words there and the chapter.
             QCOMPARE(backend.bookmarks().size(), 2);
             QCOMPARE(backend.bookmarks()[0].toMap().value("text").toString(), QString("One."));
             QCOMPARE(backend.bookmarks()[1].toMap().value("chapter").toString(), QString("Two"));
+            QCOMPARE(backend.bookmarks()[1].toMap().value("text").toString(), QString("Two."));
             // B on a marked page takes the mark away.
             QVERIFY(!backend.toggleBookmark(0.1, 0.4, ""));
             QCOMPARE(backend.bookmarks().size(), 1);

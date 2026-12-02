@@ -1357,7 +1357,11 @@ bool Backend::toggleBookmark(double from, double to, const QString &text) {
     if (marked) {
         marks.removeIf(here);
     } else {
-        marks << Entry::Bookmark{m_section, std::clamp(from, 0.0, 1.0), text.simplified().left(200)};
+        // A page starting with a picture has its placeholder character for
+        // a first word, which isn't one: the bookmark keeps only the words.
+        QString words = text;
+        words.remove(QChar::ObjectReplacementCharacter);
+        marks << Entry::Bookmark{m_section, std::clamp(from, 0.0, 1.0), words.simplified().left(200)};
         std::sort(marks.begin(), marks.end(), [](const Entry::Bookmark &a, const Entry::Bookmark &b) {
             return std::tie(a.section, a.position) < std::tie(b.section, b.position);
         });
