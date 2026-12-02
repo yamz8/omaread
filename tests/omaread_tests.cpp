@@ -1823,6 +1823,91 @@ private slots:
         QTRY_COMPARE(view->property("contentY").toDouble(), tops.last().toDouble());
     }
 
+    void windowAsksBeforeForgettingABooksMarks() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.setTransition("none");
+        // A book with a highlight, and one with nothing to lose.
+        const QString marked = writeText(files.filePath("marked.md"), "## One\nThe keeper climbed the stairs.\n");
+        backend.openFile(marked);
+        QTRY_VERIFY(backend.isOpen());
+        backend.addHighlight(4, 10, "keeper", "yellow");
+        backend.close();
+        backend.openFile(writeText(files.filePath("plain.md"), "## One\nNothing marked here.\n"));
+        QTRY_VERIFY(backend.isOpen());
+        backend.close();
+        QTRY_VERIFY(window->property("browsing").toBool());
+        QCOMPARE(backend.library().size(), 2);
+        auto selectBook = [&](const QString &path) {
+            const QVariantList shelf = window->property("shelf").toList();
+            for (int i = 0; i < shelf.size(); ++i)
+                if (shelf[i].toMap().value("path").toString() == path)
+                    window->property("shelfView").value<QObject *>()->setProperty("currentIndex", i);
+        };
+        QObject *dialog = window->findChild<QObject *>("forgetDialog");
+        QVERIFY(dialog);
+        // Delete on the marked one asks, and Escape keeps it.
+        selectBook(marked);
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        if (!qEnvironmentVariableIsEmpty("OMAREAD_GRAB")) {
+            QTest::qWait(300);
+            window->grabWindow().save(qEnvironmentVariable("OMAREAD_GRAB"));
+        }
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(backend.library().size(), 2);
+        // Enter on the button that has focus, Cancel, keeps it too.
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(backend.library().size(), 2);
+        // R removes it.
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_R);
+        QTRY_COMPARE(backend.library().size(), 1);
+        // The unmarked one goes without a question.
+        QTRY_VERIFY(window->property("browsing").toBool());
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_COMPARE(backend.library().size(), 0);
+        QVERIFY(!dialog->property("visible").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void savingSaysWhenTheLibraryCantBeKept() {
+        QTemporaryDir dir, files;
+        FakePicker picker;
+        // A file where the state's folder should be: nothing can be saved there.
+        writeText(dir.filePath("blocked"), "");
+        Backend backend(dir.filePath("blocked") + "/state", &picker);
+        backend.openFile(writeText(files.filePath("lamp.md"), "## One\nThe keeper.\n"));
+        QTRY_VERIFY(backend.isOpen());
+        backend.save();
+        QVERIFY(backend.error().contains("couldn't be saved"));
+    }
+
     void windowHighlightsChosenWords() {
         QTemporaryDir dir, files;
         Translator translator(dir.path() + "/language");

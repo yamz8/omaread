@@ -400,7 +400,7 @@ signals:
     void settingsChanged();
 
 private:
-    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Picker };
+    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Picker, Unsaved };
     struct Entry {
         QString path, title, author, kind;
         int section = 0, sections = 0;

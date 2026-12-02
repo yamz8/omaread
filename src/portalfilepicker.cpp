@@ -8,6 +8,7 @@
 #include <QDBusConnection>
 #include <QDBusArgument>
 #include <QDBusInterface>
+#include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
@@ -79,11 +80,17 @@ PortalFileFilter documentFilter() {
             {1, QStringLiteral("application/pdf")},
             {1, QStringLiteral("application/epub+zip")},
             {1, QStringLiteral("application/vnd.comicbook+zip")},
+            {1, QStringLiteral("application/vnd.comicbook-rar")},
+            {1, QStringLiteral("application/x-cb7")},
+            {1, QStringLiteral("application/x-cbt")},
             {1, QStringLiteral("text/plain")},
             {1, QStringLiteral("text/markdown")},
             {0, QStringLiteral("*.pdf")},
             {0, QStringLiteral("*.epub")},
             {0, QStringLiteral("*.cbz")},
+            {0, QStringLiteral("*.cbr")},
+            {0, QStringLiteral("*.cb7")},
+            {0, QStringLiteral("*.cbt")},
             {0, QStringLiteral("*.txt")},
             {0, QStringLiteral("*.md")},
             {0, QStringLiteral("*.markdown")},
@@ -118,6 +125,11 @@ PortalFilePicker::PortalFilePicker(QObject *parent) : FilePicker(parent) {
     registerPortalFilterTypes();
 }
 
+// A dialog still up when Omaread quits is closed with it.
+PortalFilePicker::~PortalFilePicker() {
+    closePendingRequest();
+}
+
 void PortalFilePicker::openDocument() {
     QVariantMap options;
     options.insert(QStringLiteral("accept_label"), tr("Open"));
@@ -141,10 +153,11 @@ bool PortalFilePicker::connectToRequestPath(const QString &path) {
 void PortalFilePicker::closePendingRequest() {
     if (m_pendingPath.isEmpty())
         return;
-    QDBusInterface request(QStringLiteral("org.freedesktop.portal.Desktop"), m_pendingPath,
-                           QStringLiteral("org.freedesktop.portal.Request"),
-                           QDBusConnection::sessionBus());
-    request.asyncCall(QStringLiteral("Close"));
+    // Send directly rather than through QDBusInterface, whose constructor
+    // blocks on synchronous Introspect and could stall shutdown if the portal hung.
+    QDBusConnection::sessionBus().send(QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.portal.Desktop"), m_pendingPath,
+        QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Close")));
 }
 
 void PortalFilePicker::requestFile(const QString &method, const QString &title,

@@ -215,10 +215,12 @@ void Backend::save() {
     // Atomic, so a crash mid-write never loses the whole library.
     QSaveFile file(m_stateFile);
     file.setDirectWriteFallback(false);
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(QJsonDocument(state).toJson());
-        file.commit();
-    }
+    // A place, a highlight or a note that can't be kept is said, not lost quietly.
+    const bool saved = file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(state).toJson()) >= 0 && file.commit();
+    if (!saved)
+        setProblem(Problem::Unsaved, m_stateFile);
+    else if (m_problem == Problem::Unsaved)
+        setProblem(Problem::None);
 }
 
 void Backend::scheduleSave() {
@@ -247,6 +249,8 @@ QVariantList Backend::library() const {
                             {"exists", QFileInfo::exists(entry.path)},
                             {"finished", entry.finished},
                             {"started", entry.opened > 0},
+                            // What forgetting the book would lose, so the library can ask first.
+                            {"marks", int(entry.highlights.size() + entry.bookmarks.size())},
                             // Most recently opened, or for one never opened, arrived.
                             {"recent", double(entry.opened > 0 ? entry.opened : entry.added)},
                             {"cover", QFileInfo::exists(coverFile(entry.path))
@@ -265,6 +269,8 @@ QString Backend::error() const {
         return tr("Omaread can't read %1. It opens PDF, EPUB, comic archives, Markdown and text files.").arg(name);
     case Problem::Empty: return tr("%1 has nothing in it to read.").arg(name);
     case Problem::Picker: return m_problemDetail;
+    case Problem::Unsaved:
+        return tr("Your places, highlights and notes couldn't be saved in %1.").arg(QFileInfo(m_problemDetail).path());
     }
     return {};
 }

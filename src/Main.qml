@@ -66,7 +66,7 @@ ApplicationWindow {
     // Single-key shortcuts rest while a popup or the search field has the keyboard.
     // The panes aren't among them: the book reads on beside them, as in
     // Kindle, and only the keys their lists use stay with the lists.
-    readonly property bool busy: help.opened || skim.visible || passwordDialog.opened
+    readonly property bool busy: help.opened || skim.visible || passwordDialog.opened || forgetDialog.visible
                                  // From the moment it appears, not once its opening animation ends,
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
@@ -502,6 +502,13 @@ ApplicationWindow {
         backend.libraryFilter = filters[(filters.indexOf(backend.libraryFilter) + step + filters.length) % filters.length]
     }
     // The book chosen, kept within the ones shown as a search or filter narrows them.
+    // A book with highlights or bookmarks asks first: forgetting it loses them.
+    function forget(book) {
+        if (book.marks > 0)
+            forgetDialog.ask(book)
+        else
+            backend.forgetPath(book.path)
+    }
     function shelfBook() { return shelf[Math.max(0, Math.min(shelfView.currentIndex, shelf.length - 1))] }
     function openShelf() {
         const book = shelfBook()
@@ -1131,7 +1138,7 @@ ApplicationWindow {
     Shortcut { sequence: "Left"; enabled: win.shelfKeys; onActivated: win.moveShelf(Qt.Key_Left) }
     Shortcut { sequence: "Right"; enabled: win.shelfKeys; onActivated: win.moveShelf(Qt.Key_Right) }
     Shortcut { sequences: ["Return", "Enter"]; enabled: win.shelfKeys && win.shelf.length > 0; onActivated: win.openShelf() }
-    Shortcut { sequence: "Delete"; enabled: win.shelfKeys && win.shelf.length > 0; onActivated: backend.forgetPath(win.shelfBook().path) }
+    Shortcut { sequence: "Delete"; enabled: win.shelfKeys && win.shelf.length > 0; onActivated: win.forget(win.shelfBook()) }
     Shortcut {
         sequence: "M"
         enabled: win.shelfKeys && win.shelf.length > 0
@@ -3430,6 +3437,75 @@ ApplicationWindow {
                     font.pixelSize: Math.round(win.uiSize * 6 / 7)
                     wrapMode: Text.Wrap
                     text: qsTr("← → a page  ·  Shift+← → a chapter  ·  Enter to go  ·  Esc to stay")
+                }
+            }
+        }
+    }
+
+    // Removing a book with highlights or bookmarks: they go with it, so it
+    // asks. Escape, a click outside or Enter on Cancel keeps the book.
+    Popup {
+        id: forgetDialog
+        objectName: "forgetDialog"
+        property var book: ({})
+        function ask(entry) { book = entry; open() }
+        function remove() { close(); backend.forgetPath(book.path) }
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(Math.round(win.uiSize * 32), win.width - 48)
+        modal: true
+        focus: true
+        padding: 22
+        Overlay.modal: win.dimmer
+        enter: Transition {}
+        exit: Transition {}
+        background: DialogBackground {}
+        onOpened: forgetCancel.forceActiveFocus()
+
+        Shortcut { sequences: ["C", "Alt+C"]; enabled: forgetDialog.opened; onActivated: forgetDialog.close() }
+        Shortcut { sequences: ["R", "Alt+R"]; enabled: forgetDialog.opened; onActivated: forgetDialog.remove() }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                text: qsTr("Remove %1 from the library?").arg(forgetDialog.book.title || "")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: theme.colors.bright_foreground || theme.foreground
+                font.pixelSize: Math.round(win.uiSize * 4 / 3)
+                font.weight: Font.DemiBold
+            }
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                text: qsTr("Its highlights, notes and bookmarks go with it.")
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Layout.topMargin: 14
+                spacing: 8
+                DialogButton {
+                    id: forgetCancel
+                    objectName: "forgetCancel"
+                    text: qsTr("Cancel")
+                    formattedText: qsTr("<u>C</u>ancel")
+                    KeyNavigation.tab: forgetRemove
+                    KeyNavigation.right: forgetRemove
+                    onClicked: forgetDialog.close()
+                }
+                DialogButton {
+                    id: forgetRemove
+                    objectName: "forgetRemove"
+                    primary: true
+                    text: qsTr("Remove")
+                    formattedText: qsTr("<u>R</u>emove")
+                    KeyNavigation.tab: forgetCancel
+                    KeyNavigation.left: forgetCancel
+                    onClicked: forgetDialog.remove()
                 }
             }
         }
