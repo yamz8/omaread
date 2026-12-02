@@ -70,6 +70,8 @@ ApplicationWindow {
                                  || lookup.visible
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
+    // A pane's list has the keys: Home, End and the page keys move in it.
+    readonly property bool listKeys: chapters.activeFocus || noteList.activeFocus
     // How much of the window's sides the panes take, eased as they slide:
     // the contents' at the start of a line's direction, the notebook's at its end.
     property real contentsInset: contents.visible ? contents.width : 0
@@ -419,6 +421,21 @@ ApplicationWindow {
             backend.openFile(book.path)
     }
     // Arrows move through the covers as they're laid out, in any direction.
+    // Home, End and the page keys in a pane's list: first, last, or a pane
+    // further on, as in any list.
+    function moveList(view, event) {
+        const rows = Math.max(1, Math.floor(view.height / Math.max(1, view.currentItem ? view.currentItem.height : 1)) - 1)
+        let at = -1
+        if (event.key === Qt.Key_Home) at = 0
+        else if (event.key === Qt.Key_End) at = view.count - 1
+        else if (event.key === Qt.Key_PageDown) at = Math.min(view.count - 1, view.currentIndex + rows)
+        else if (event.key === Qt.Key_PageUp) at = Math.max(0, view.currentIndex - rows)
+        if (at < 0 || view.count === 0) return false
+        view.currentIndex = at
+        view.positionViewAtIndex(at, ListView.Contain)
+        return true
+    }
+
     function moveShelf(key) {
         const view = shelfView
         if (view === shelfGrid) {
@@ -921,8 +938,10 @@ ApplicationWindow {
     Shortcut { sequence: "Escape"; enabled: !win.busy; onActivated: win.leave() }
     Shortcut { sequences: [StandardKey.Copy]; enabled: backend.open; onActivated: win.copy() }
 
-    Shortcut { sequences: ["Space", "PgDown"]; enabled: win.reading; onActivated: win.forward() }
-    Shortcut { sequences: ["Shift+Space", "PgUp"]; enabled: win.reading; onActivated: win.backward() }
+    Shortcut { sequences: ["Space"]; enabled: win.reading; onActivated: win.forward() }
+    Shortcut { sequences: ["Shift+Space"]; enabled: win.reading; onActivated: win.backward() }
+    Shortcut { sequences: ["PgDown"]; enabled: win.reading && !win.listKeys; onActivated: win.forward() }
+    Shortcut { sequences: ["PgUp"]; enabled: win.reading && !win.listKeys; onActivated: win.backward() }
     // The arrows turn the way the book reads: a manga's next page is to the left.
     Shortcut { sequence: "Right"; enabled: win.reading; onActivated: win.bookRightToLeft ? win.backward() : win.forward() }
     Shortcut { sequence: "Left"; enabled: win.reading; onActivated: win.bookRightToLeft ? win.forward() : win.backward() }
@@ -948,8 +967,8 @@ ApplicationWindow {
     Shortcut { sequences: ["Up", "K"]; enabled: win.reading; onActivated: win.scroll(-60) }
     Shortcut { sequence: "]"; enabled: win.reading; onActivated: win.jump(backend.section + win.step, 0) }
     Shortcut { sequence: "["; enabled: win.reading; onActivated: win.jump(Math.max(0, backend.section - win.step), 0) }
-    Shortcut { sequence: "Home"; enabled: win.reading; onActivated: { win.markJump(); win.jump(0, 0) } }
-    Shortcut { sequence: "End"; enabled: win.reading; onActivated: { win.markJump(); win.jump(backend.sectionCount - 1, 0) } }
+    Shortcut { sequence: "Home"; enabled: win.reading && !win.listKeys; onActivated: { win.markJump(); win.jump(0, 0) } }
+    Shortcut { sequence: "End"; enabled: win.reading && !win.listKeys; onActivated: { win.markJump(); win.jump(backend.sectionCount - 1, 0) } }
     Shortcut { sequence: "B"; enabled: win.reading; onActivated: win.toggleBookmark() }
     // Highlights the words chosen with the mouse, in the color used last.
     Shortcut {
@@ -2759,6 +2778,7 @@ ApplicationWindow {
                 ScrollBar.vertical: ScrollBar {}
                 Keys.onReturnPressed: contents.choose(currentIndex)
                 Keys.onEnterPressed: contents.choose(currentIndex)
+                Keys.onPressed: event => event.accepted = win.moveList(chapters, event)
 
                 delegate: Rectangle {
                     id: chapter
@@ -2968,7 +2988,9 @@ ApplicationWindow {
                 Keys.onDeletePressed: if (currentIndex >= 0) notebook.remove(currentIndex)
                 Keys.onTabPressed: notebook.nextFilter()
                 Keys.onPressed: event => {
-                    if (event.key === Qt.Key_C && !(event.modifiers & Qt.ControlModifier)) {
+                    if (win.moveList(noteList, event)) {
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_C && !(event.modifiers & Qt.ControlModifier)) {
                         backend.copyNotes()
                         win.say(qsTr("Copied as Markdown"))
                         event.accepted = true

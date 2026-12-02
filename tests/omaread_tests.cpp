@@ -2297,6 +2297,13 @@ private slots:
         QTest::keyClick(window, Qt::Key_T);
         QTRY_VERIFY(contents->property("opened").toBool());
         QVERIFY(backend.sidebar());
+        // Home and End move in the list, not the book.
+        auto *chapters = window->findChild<QObject *>("chapters");
+        QTest::keyClick(window, Qt::Key_End);
+        QCOMPARE(backend.section(), 0);
+        QCOMPARE(chapters->property("currentIndex").toInt(), chapters->property("count").toInt() - 1);
+        QTest::keyClick(window, Qt::Key_Home);
+        QCOMPARE(chapters->property("currentIndex").toInt(), 0);
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Return);
