@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Window
 
@@ -105,9 +106,47 @@ ApplicationWindow {
         return Math.max(0, Math.round((over + belowInk + footer - aboveCaps) / 2))
     }
     readonly property bool panes: contents.visible || notebook.visible
-    // The panes lie a shade below the page, its edge their own, with no line
-    // drawn: darker than the page in a dark theme and in a light one.
-    readonly property color paneColor: Qt.tint(theme.background, Qt.rgba(0, 0, 0, theme.light ? 0.04 : 0.25))
+    // The panes float beside the page as cards, a gap from the window's
+    // edges, raised a shade as a note's card is, with a soft shadow below.
+    readonly property int paneGap: 10
+    readonly property color paneColor: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
+    component PaneCard: Item {
+        // The shadow is an effect's, where the renderer has them; the card
+        // itself is drawn plainly over it, so it shows everywhere.
+        Rectangle {
+            id: paneShape
+            anchors.fill: paneFace
+            radius: paneFace.radius
+            color: paneFace.color
+            visible: false
+        }
+        MultiEffect {
+            source: paneShape
+            anchors.fill: paneShape
+            shadowEnabled: true
+            shadowColor: "black"
+            shadowOpacity: theme.light ? 0.14 : 0.45
+            shadowBlur: 0.8
+            shadowVerticalOffset: 3
+        }
+        Rectangle {
+            id: paneFace
+            anchors.fill: parent
+            anchors.margins: win.paneGap
+            radius: Math.max(6, theme.radius)
+            color: win.paneColor
+            border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+        }
+    }
+    // Over the end of a list that runs on, so no row is cut in two.
+    component ListFade: Rectangle {
+        required property bool atTop
+        height: Math.round(win.uiSize * 2)
+        gradient: Gradient {
+            GradientStop { position: 0; color: atTop ? win.paneColor : Qt.rgba(win.paneColor.r, win.paneColor.g, win.paneColor.b, 0) }
+            GradientStop { position: 1; color: atTop ? Qt.rgba(win.paneColor.r, win.paneColor.g, win.paneColor.b, 0) : win.paneColor }
+        }
+    }
     // How much of the window's sides the panes take, eased as they slide:
     // the contents' at the start of a line's direction, the notebook's at its end.
     property real contentsInset: contents.visible ? contents.width : 0
@@ -1742,7 +1781,8 @@ ApplicationWindow {
                             objectName: "bookmarkRibbon"
                             anchors.top: parent.top
                             anchors.right: parent.right
-                            anchors.rightMargin: 28
+                            // At the page's corner, clear of the notebook beside it.
+                            anchors.rightMargin: 28 + win.notebookInset
                             width: 14
                             height: 26
                             visible: win.bookmarkHere
@@ -2754,11 +2794,10 @@ ApplicationWindow {
         focus: true
         // Clicking the page keeps it open: words are chosen there to highlight.
         closePolicy: Popup.NoAutoClose
-        padding: 16
-        topPadding: 20
-        background: Rectangle {
-            color: win.paneColor
-        }
+        padding: win.paneGap + 10
+        topPadding: win.paneGap + 12
+        bottomPadding: win.paneGap + 12
+        background: PaneCard {}
         enter: Transition {
             NumberAnimation { property: "x"; from: win.rightToLeft ? win.width : -contents.width; to: win.rightToLeft ? win.width - contents.width : 0; duration: 180; easing.type: Easing.OutCubic }
         }
@@ -2798,6 +2837,20 @@ ApplicationWindow {
             return backend.bookmarks.some(b => b.section >= from && (b.section < to || (to === from && b.section === from)))
         }
 
+        ListFade {
+            atTop: true
+            z: 1
+            width: chapters.width
+            y: chapters.y
+            visible: chapters.visible && !chapters.atYBeginning
+        }
+        ListFade {
+            atTop: false
+            z: 1
+            width: chapters.width
+            y: chapters.y + chapters.height - height
+            visible: chapters.visible && !chapters.atYEnd
+        }
         ColumnLayout {
             anchors.fill: parent
             spacing: 12
@@ -2828,46 +2881,78 @@ ApplicationWindow {
                 Keys.onEnterPressed: contents.choose(currentIndex)
                 Keys.onPressed: event => event.accepted = win.moveList(chapters, event)
 
-                delegate: Rectangle {
+                // A part, or anything holding chapters, is a quiet heading
+                // above them, in spaced capitals; a chapter is a row, its page
+                // at the end. The chapter being read is in the accent's color,
+                // marked at its start; the one the keys or the pointer are on
+                // is tinted.
+                delegate: Item {
                     id: chapter
                     required property int index
                     required property var modelData
+                    readonly property bool heading: index + 1 < backend.toc.length
+                                                    && backend.toc[index + 1].depth > modelData.depth
+                    readonly property bool reading: index === backend.tocIndex
                     width: ListView.view.width
-                    height: Math.round(win.uiSize * 2.6)
-                    radius: Math.min(4, theme.radius)
-                    color: ListView.isCurrentItem ? theme.colors.selection : "transparent"
+                    height: Math.round(win.uiSize * (heading ? (index === 0 ? 2.1 : 2.9) : 2.15))
                     Accessible.role: Accessible.ListItem
                     Accessible.name: chapter.modelData.title + (contents.pageOf(chapter.modelData.section)
                                      ? ", " + qsTr("page %1").arg(contents.pageOf(chapter.modelData.section)) : "")
                     Accessible.onPressAction: contents.choose(chapter.index)
 
-                    RowLayout {
+                    Rectangle {
                         anchors.fill: parent
-                        anchors.leftMargin: 12 + 18 * Math.min(chapter.modelData.depth, 4)
-                        anchors.rightMargin: 12
+                        anchors.topMargin: chapter.heading && chapter.index > 0 ? Math.round(win.uiSize * 0.8) : 0
+                        radius: Math.min(6, Math.max(4, theme.radius))
+                        color: (chapter.ListView.isCurrentItem && chapters.activeFocus) || pointer.hovered
+                               ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.07) : "transparent"
+                    }
+                    Rectangle {
+                        visible: chapter.reading
+                        x: 0
+                        width: 2
+                        height: Math.round(win.uiSize * 1.1)
+                        radius: 1
+                        anchors.verticalCenter: line.verticalCenter
+                        color: theme.accent
+                    }
+                    RowLayout {
+                        id: line
+                        anchors.fill: parent
+                        anchors.topMargin: chapter.heading && chapter.index > 0 ? Math.round(win.uiSize * 0.8) : 0
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 10
                         spacing: 10
                         Label {
+                            id: name
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignLeft
-                            text: chapter.modelData.title
-                            font.bold: chapter.index === backend.tocIndex
-                            color: chapter.index === backend.tocIndex ? theme.accent
-                                   : chapter.modelData.front ? win.muted : theme.foreground
+                            text: chapter.heading ? chapter.modelData.title.toLocaleUpperCase() : chapter.modelData.title
+                            font.pixelSize: chapter.heading ? Math.round(win.uiSize * 0.8) : win.uiSize
+                            font.letterSpacing: chapter.heading ? 1.2 : 0
+                            font.weight: chapter.heading || chapter.reading ? Font.DemiBold : Font.Normal
+                            color: chapter.reading ? theme.accent
+                                   : chapter.heading || chapter.modelData.front ? win.muted : theme.foreground
                             elide: Text.ElideRight
                         }
                         // A bookmark somewhere in this chapter.
                         Rectangle {
                             visible: contents.marked(chapter.index)
-                            implicitWidth: 6
-                            implicitHeight: 6
-                            radius: 3
+                            implicitWidth: 5
+                            implicitHeight: 5
+                            radius: 2.5
                             color: theme.accent
                         }
                         Label {
                             text: contents.pageOf(chapter.modelData.section)
                             color: win.muted
+                            font.pixelSize: Math.round(win.uiSize * 0.85)
                             font.features: { "tnum": 1 }
                         }
+                    }
+                    HoverHandler {
+                        id: pointer
+                        cursorShape: Qt.PointingHandCursor
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -2921,11 +3006,10 @@ ApplicationWindow {
         focus: true
         // Clicking the page keeps it open: words are chosen there to highlight.
         closePolicy: Popup.NoAutoClose
-        padding: 16
-        topPadding: 20
-        background: Rectangle {
-            color: win.paneColor
-        }
+        padding: win.paneGap + 10
+        topPadding: win.paneGap + 12
+        bottomPadding: win.paneGap + 12
+        background: PaneCard {}
         enter: Transition {
             NumberAnimation { property: "x"; from: win.rightToLeft ? -notebook.width : win.width; to: win.rightToLeft ? 0 : win.width - notebook.width; duration: 180; easing.type: Easing.OutCubic }
         }
@@ -3050,7 +3134,8 @@ ApplicationWindow {
                     width: ListView.view.width
                     height: highlightColumn.implicitHeight + 16
                     radius: Math.min(4, theme.radius)
-                    color: ListView.isCurrentItem ? theme.colors.selection : "transparent"
+                    color: ListView.isCurrentItem && noteList.activeFocus
+                           ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.07) : "transparent"
                     Accessible.role: Accessible.ListItem
                     Accessible.name: (noteRow.bookmark ? qsTr("Bookmark: %1").arg(noteRow.modelData.text) : noteRow.modelData.text)
                                      + (noteRow.modelData.note ? ". " + qsTr("Note: %1").arg(noteRow.modelData.note) : "")

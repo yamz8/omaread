@@ -311,7 +311,7 @@ QVariantList Backend::toc() const {
     QVariantList list;
     if (m_book)
         for (const TocEntry &entry : m_book->toc)
-            list << QVariantMap{{"title", entry.depth == 0 ? chapterTitle(entry.title) : entry.title},
+            list << QVariantMap{{"title", chapterTitle(entry.title)},
                                 {"section", entry.section},
                                 {"depth", entry.depth},
                                 // Title pages and the like, which progress doesn't count.
@@ -381,7 +381,14 @@ QString Backend::chapterLabel() const {
 }
 
 QString Backend::chapterLabelFor(int section) const {
-    return m_book ? chapterTitle(m_book->chapterLabel(section)) : QString();
+    if (!m_book)
+        return {};
+    // The chapter under its part, "Part II  ·  I", is named as the contents
+    // name it: "Part II  ·  Chapter I".
+    static const QString joint = QStringLiteral("  ·  ");
+    QStringList chain = m_book->chapterLabel(section).split(joint);
+    chain.last() = chapterTitle(chain.last());
+    return chain.join(joint);
 }
 
 int Backend::minutesLeftInChapter() const {
