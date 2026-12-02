@@ -122,7 +122,7 @@ Item {
                 y: modelData.y * full.height - 2
                 width: modelData.width * full.width + 4
                 height: modelData.height * full.height + 4
-                radius: 2
+                radius: Math.min(2, theme.radius)
                 color: Qt.rgba(sheet.highlight.r, sheet.highlight.g, sheet.highlight.b, modelData.current ? 0.45 : 0.2)
                 border.color: modelData.current ? sheet.highlight : "transparent"
             }

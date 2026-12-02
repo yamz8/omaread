@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
-import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Window
 
@@ -106,36 +105,26 @@ ApplicationWindow {
         return Math.max(0, Math.round((over + belowInk + footer - aboveCaps) / 2))
     }
     readonly property bool panes: contents.visible || notebook.visible
-    // The panes float beside the page as cards, a gap from the window's
-    // edges, raised a shade as a note's card is, with a soft shadow below.
+    // Panels a shade apart from the page, in the theme's own color for them,
+    // as Omarchy's other apps use it: lighter_background, or, where a theme
+    // has none or gives the page's own, the page moved a little toward the text.
+    readonly property color panel: {
+        const named = theme.colors.lighter_background
+        return named && !Qt.colorEqual(named, theme.background) ? named
+            : Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
+    }
+    // The quiet edge that sets a panel or dialog apart, as in Plain and Folio.
+    readonly property color edge: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
+    // The panes stand a gap from the window's edges, flat as every Omarchy
+    // surface is, with Hyprland's corners: square on Omarchy's default.
     readonly property int paneGap: 10
-    readonly property color paneColor: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
     component PaneCard: Item {
-        // The shadow is an effect's, where the renderer has them; the card
-        // itself is drawn plainly over it, so it shows everywhere.
         Rectangle {
-            id: paneShape
-            anchors.fill: paneFace
-            radius: paneFace.radius
-            color: paneFace.color
-            visible: false
-        }
-        MultiEffect {
-            source: paneShape
-            anchors.fill: paneShape
-            shadowEnabled: true
-            shadowColor: "black"
-            shadowOpacity: theme.light ? 0.14 : 0.45
-            shadowBlur: 0.8
-            shadowVerticalOffset: 3
-        }
-        Rectangle {
-            id: paneFace
             anchors.fill: parent
             anchors.margins: win.paneGap
-            radius: Math.max(6, theme.radius)
-            color: win.paneColor
-            border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+            radius: theme.radius
+            color: win.panel
+            border.color: win.edge
         }
     }
     // Over the end of a list that runs on, so no row is cut in two.
@@ -143,8 +132,8 @@ ApplicationWindow {
         required property bool atTop
         height: Math.round(win.uiSize * 2)
         gradient: Gradient {
-            GradientStop { position: 0; color: atTop ? win.paneColor : Qt.rgba(win.paneColor.r, win.paneColor.g, win.paneColor.b, 0) }
-            GradientStop { position: 1; color: atTop ? Qt.rgba(win.paneColor.r, win.paneColor.g, win.paneColor.b, 0) : win.paneColor }
+            GradientStop { position: 0; color: atTop ? win.panel : Qt.rgba(win.panel.r, win.panel.g, win.panel.b, 0) }
+            GradientStop { position: 1; color: atTop ? Qt.rgba(win.panel.r, win.panel.g, win.panel.b, 0) : win.panel }
         }
     }
     // How much of the window's sides the panes take, eased as they slide:
@@ -1896,8 +1885,8 @@ ApplicationWindow {
                     width: Math.min(parent.width - 32, Math.round(win.uiSize * 48))
                     height: Math.min(hitRows.contentHeight, hitRows.rowHeight * 4) + 12
                     visible: win.finding && backend.hitCount > 0 && !backend.searching
-                    color: theme.background
-                    border.color: theme.colors.selection
+                    color: win.panel
+                    border.color: win.edge
                     radius: theme.radius
 
                     ListView {
@@ -1980,7 +1969,7 @@ ApplicationWindow {
                     anchors.bottom: statusBar.top
                     height: findRow.implicitHeight + 16
                     visible: win.finding
-                    color: theme.colors.selection
+                    color: win.panel
 
                     RowLayout {
                         id: findRow
@@ -2178,8 +2167,8 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 8
         background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
+            color: win.panel
+            border.color: win.edge
             radius: theme.radius
         }
         onClosed: if (!noteEditor.visible && page < 0) prose.deselect()
@@ -2212,7 +2201,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Rectangle { implicitWidth: 1; implicitHeight: 24; color: theme.colors.selection }
+            Rectangle { implicitWidth: 1; implicitHeight: 24; color: win.edge }
             Button {
                 objectName: "noteButton"
                 text: qsTr("Note")
@@ -2270,12 +2259,10 @@ ApplicationWindow {
         Overlay.modal: win.dimmer
         focus: true
         padding: 20
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.radius
-        }
+        background: DialogBackground {}
         onAboutToShow: noteInput.forceActiveFocus()
+        Shortcut { sequence: "Alt+C"; enabled: noteEditor.opened; onActivated: noteEditor.close() }
+        Shortcut { sequence: "Alt+K"; enabled: noteEditor.opened; onActivated: noteEditor.keep() }
 
         contentItem: ColumnLayout {
             spacing: 12
@@ -2318,8 +2305,19 @@ ApplicationWindow {
                     color: win.muted
                     font.pixelSize: Math.round(win.uiSize * 6 / 7)
                 }
-                Button { text: qsTr("Cancel"); flat: true; Material.roundedScale: theme.radius; onClicked: noteEditor.close() }
-                Button { text: qsTr("Keep"); flat: true; Material.roundedScale: theme.radius; onClicked: noteEditor.keep() }
+                // Alt and the underlined letter press them: the bare letter is
+                // the note's.
+                DialogButton {
+                    text: qsTr("Cancel")
+                    formattedText: qsTr("<u>C</u>ancel")
+                    onClicked: noteEditor.close()
+                }
+                DialogButton {
+                    primary: true
+                    text: qsTr("Keep")
+                    formattedText: qsTr("<u>K</u>eep")
+                    onClicked: noteEditor.keep()
+                }
             }
         }
     }
@@ -2349,8 +2347,8 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 20
         background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
+            color: win.panel
+            border.color: win.edge
             radius: theme.radius
         }
         Connections {
@@ -2406,10 +2404,8 @@ ApplicationWindow {
                     color: win.muted
                     font.pixelSize: Math.round(win.uiSize * 6 / 7)
                 }
-                Button {
+                DialogButton {
                     text: qsTr("Look up online")
-                    flat: true
-                    Material.roundedScale: theme.radius
                     onClicked: {
                         Qt.openUrlExternally("https://en.wiktionary.org/wiki/" + encodeURIComponent(lookup.word.toLowerCase()))
                         lookup.close()
@@ -2435,8 +2431,8 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 16
         background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
+            color: win.panel
+            border.color: win.edge
             radius: theme.radius
         }
 
@@ -2662,12 +2658,12 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 12
         background: Item {
-            // A shade apart from the page: lighter on a dark theme, darker on a light one.
+            // On the theme's panel color, as every panel is.
             Rectangle {
                 id: noteCard
                 anchors.fill: parent
-                color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.07))
-                border.color: theme.colors.selection
+                color: win.panel
+                border.color: win.edge
                 radius: theme.radius
             }
             // The point toward the number, on the edge that faces it.
@@ -2910,7 +2906,7 @@ ApplicationWindow {
                     Rectangle {
                         anchors.fill: parent
                         anchors.topMargin: chapter.heading && chapter.index > 0 ? Math.round(win.uiSize * 0.8) : 0
-                        radius: Math.min(6, Math.max(4, theme.radius))
+                        radius: Math.min(4, theme.radius)
                         color: (chapter.ListView.isCurrentItem && chapters.activeFocus) || pointer.hovered
                                ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.07) : "transparent"
                     }
@@ -3278,8 +3274,8 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 20
         background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
+            color: win.panel
+            border.color: win.edge
             radius: theme.radius
         }
         onAboutToShow: {
@@ -3518,12 +3514,19 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         Overlay.modal: win.dimmer
-        title: qsTr("Password")
         Material.roundedScale: theme.radius
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.radius
+        background: DialogBackground {}
+        padding: 22
+        topPadding: 12
+        header: Label {
+            padding: 22
+            bottomPadding: 0
+            horizontalAlignment: Text.AlignLeft
+            LayoutMirroring.enabled: win.rightToLeft
+            text: qsTr("Password")
+            color: theme.colors.bright_foreground || theme.foreground
+            font.pixelSize: Math.round(win.uiSize * 4 / 3)
+            font.weight: Font.DemiBold
         }
         onOpened: { passwordField.text = ""; passwordField.forceActiveFocus() }
         onAccepted: backend.unlock(passwordField.text)
@@ -3553,13 +3556,32 @@ ApplicationWindow {
             }
         }
 
-        footer: DialogButtonBox {
+        // Cancel, then Open, as in every Omarchy dialog; Enter in the field opens.
+        footer: Item {
+            implicitHeight: passwordButtons.implicitHeight + 22
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
-            background: null
-            Button { text: qsTr("Cancel"); flat: true; Material.roundedScale: theme.radius; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
-            Button { text: qsTr("Open"); flat: true; Material.roundedScale: theme.radius; DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+            RowLayout {
+                id: passwordButtons
+                anchors.right: parent.right
+                anchors.rightMargin: 22
+                anchors.top: parent.top
+                spacing: 8
+                DialogButton {
+                    text: qsTr("Cancel")
+                    formattedText: qsTr("<u>C</u>ancel")
+                    onClicked: passwordDialog.reject()
+                }
+                DialogButton {
+                    primary: true
+                    text: qsTr("Open")
+                    formattedText: qsTr("<u>O</u>pen")
+                    onClicked: passwordDialog.accept()
+                }
+            }
         }
+        Shortcut { sequence: "Alt+C"; enabled: passwordDialog.opened; onActivated: passwordDialog.reject() }
+        Shortcut { sequence: "Alt+O"; enabled: passwordDialog.opened; onActivated: passwordDialog.accept() }
     }
 
     Popup {
@@ -3570,11 +3592,7 @@ ApplicationWindow {
         Overlay.modal: win.dimmer
         focus: true
         padding: 24
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.radius
-        }
+        background: DialogBackground {}
 
         // The keys in groups, two columns of them on a wide window, one on a
         // narrow one, scrolling when even that doesn't fit.
