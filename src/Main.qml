@@ -44,6 +44,10 @@ ApplicationWindow {
         return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
     }
     readonly property int uiSize: font.pixelSize
+    // Keys, page numbers and counts in the system's monospace, as Omarchy's
+    // apps set them; the book itself keeps its own typeface.
+    readonly property string mono: "monospace"
+    readonly property int figureSize: Math.round(uiSize * 0.9)
     // What a dialog dims the window with: darker, never Material's own wash,
     // which a popup outside the window's Material theme paints pale gray.
     readonly property Component dimmer: Component {
@@ -2004,6 +2008,8 @@ ApplicationWindow {
                             objectName: "findStatus"
                             Layout.fillWidth: true
                             color: win.muted
+                            font.family: win.mono
+                            font.pixelSize: win.figureSize
                             elide: Text.ElideRight
                             text: backend.searching ? qsTr("Searching…")
                                 : backend.query === "" ? qsTr("Enter to search")
@@ -2042,6 +2048,8 @@ ApplicationWindow {
                         horizontalAlignment: Text.AlignLeft
                         text: backend.chapterLabel
                         color: chapterArea.containsMouse ? theme.foreground : win.muted
+                        font.family: win.mono
+                        font.pixelSize: win.figureSize
                         elide: Text.ElideRight
                         // A click opens or closes the contents, as T does.
                         MouseArea {
@@ -2068,6 +2076,8 @@ ApplicationWindow {
                         readonly property string place: win.whereText()
                         text: win.toast !== "" ? win.toast : place
                         color: win.toast !== "" ? theme.accent : whereArea.containsMouse ? theme.foreground : win.muted
+                        font.family: win.mono
+                        font.pixelSize: win.figureSize
                         elide: Text.ElideRight
                         // A click steps through what it shows, as P does.
                         MouseArea {
@@ -2960,8 +2970,8 @@ ApplicationWindow {
                         Label {
                             text: contents.pageOf(chapter.modelData.section)
                             color: win.muted
-                            font.pixelSize: Math.round(win.uiSize * 0.85)
-                            font.features: { "tnum": 1 }
+                            font.family: win.mono
+                            font.pixelSize: Math.round(win.uiSize * 0.8)
                         }
                     }
                     HoverHandler {
@@ -3328,6 +3338,8 @@ ApplicationWindow {
                 Label {
                     objectName: "skimPage"
                     color: win.muted
+                    font.family: win.mono
+                    font.pixelSize: win.figureSize
                     text: skim.counted || backend.paged ? qsTr("Page %1 of %2").arg(win.number(skim.page)).arg(win.number(skim.pages))
                                                         : qsTr("Counting pages…")
                 }
@@ -3597,6 +3609,109 @@ ApplicationWindow {
         Shortcut { sequence: "Alt+O"; enabled: passwordDialog.opened; onActivated: passwordDialog.accept() }
     }
 
+    // The shortcuts list's groups, each a title and its keys.
+    readonly property var helpGroups: [
+        { title: qsTr("Reading"), keys: [
+            { keys: "Space  PgDn", action: qsTr("Next page") },
+            { keys: "Shift+Space  PgUp", action: qsTr("Previous page") },
+            { keys: "→  ←", action: qsTr("Next or previous, as the book reads") },
+            { keys: "↓ ↑  J K", action: qsTr("Next or previous page; scroll a PDF or comic") },
+            { keys: "]  [  Home  End", action: qsTr("Next, previous, first or last section") },
+            { keys: "S", action: qsTr("Reading settings: typeface, spacing, column") },
+            { keys: "P", action: qsTr("Show time left, the page, or the percent read") },
+            { keys: "A", action: qsTr("Change how pages turn") },
+            { keys: "+  −  0", action: qsTr("Larger, smaller, or reset text and pages") },
+            { keys: "F", action: qsTr("Full screen") } ] },
+        { title: qsTr("Finding your way"), keys: [
+            { keys: "T", action: qsTr("Contents") },
+            { keys: "Ctrl+N", action: qsTr("Notebook: bookmarks, highlights and notes") },
+            { keys: "G", action: qsTr("Skim the book, or go to a page") },
+            { keys: "/  Ctrl+F", action: qsTr("Find in the book") },
+            { keys: "N  Shift+N", action: qsTr("Next or previous match") },
+            { keys: "Backspace", action: qsTr("Back after a jump; Shift+Backspace on again") },
+            { keys: "Tab  Enter", action: qsTr("Choose a link or note on the page, and open it") } ] },
+        { title: qsTr("Marking"), keys: [
+            { keys: "B", action: qsTr("Bookmark the page, or remove its bookmark") },
+            { keys: "H", action: qsTr("Highlight the words chosen; click one for a note or a color") },
+            { keys: "Ctrl+C", action: qsTr("Copy the selected words") },
+            { keys: "Delete", action: qsTr("In the notebook: remove a bookmark or highlight") },
+            { keys: "C", action: qsTr("In the notebook: copy it all as Markdown") } ] },
+        { title: qsTr("Comics and PDFs"), keys: [
+            { keys: "D  W  I", action: qsTr("Two pages, fit to the width, tint like the theme") },
+            { keys: "C", action: qsTr("Trim the white margins of a PDF's or comic's pages") },
+            { keys: "V", action: qsTr("Read a comic panel by panel, or whole pages") },
+            { keys: "R", action: qsTr("Read a comic or PDF right to left, as manga, or left to right") },
+            { keys: "Ctrl+scroll", action: qsTr("Zoom a page around the pointer") } ] },
+        { title: qsTr("Library"), keys: [
+            { keys: "O", action: qsTr("Open a book or document") },
+            { keys: "Enter  Delete", action: qsTr("Open or forget a book in the library") },
+            { keys: "S  Tab  /  V", action: qsTr("Library: covers or a list, the order, which books, search") },
+            { keys: "M", action: qsTr("Library: mark a book finished, or not") },
+            { keys: "Esc", action: qsTr("Back to the library") },
+            { keys: "?  Q", action: qsTr("Show or hide the shortcuts; quit") } ] }
+    ]
+    component HelpGroup: ColumnLayout {
+        id: group
+        required property var modelData
+        Layout.alignment: Qt.AlignTop
+        spacing: 5
+        // Small capitals, as the contents names a book's parts.
+        Label {
+            text: group.modelData.title.toLocaleUpperCase()
+            font.pixelSize: Math.round(win.uiSize * 0.8)
+            font.letterSpacing: 1.2
+            font.weight: Font.DemiBold
+            color: win.muted
+            bottomPadding: 2
+        }
+        GridLayout {
+            columns: 2
+            columnSpacing: 20
+            rowSpacing: 3
+            Repeater {
+                model: group.modelData.keys
+                // Keys in the first column, each a keycap as Folio
+                // draws them; what they do in the second.
+                delegate: Row {
+                    required property var modelData
+                    required property int index
+                    Layout.row: index
+                    Layout.column: 0
+                    spacing: 4
+                    Repeater {
+                        model: parent.modelData.keys.split(/\s+/)
+                        delegate: Rectangle {
+                            required property string modelData
+                            implicitWidth: Math.max(height, cap.implicitWidth + 12)
+                            implicitHeight: Math.round(win.uiSize * 1.4)
+                            radius: Math.min(4, theme.radius)
+                            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06)
+                            border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.18)
+                            Label {
+                                id: cap
+                                anchors.centerIn: parent
+                                text: parent.modelData
+                                font.family: win.mono
+                                font.pixelSize: win.figureSize
+                                color: theme.accent
+                            }
+                        }
+                    }
+                }
+            }
+            Repeater {
+                model: group.modelData.keys
+                delegate: Label {
+                    required property var modelData
+                    required property int index
+                    Layout.row: index
+                    Layout.column: 1
+                    text: modelData.action
+                }
+            }
+        }
+    }
+
     Popup {
         id: help
         objectName: "help"
@@ -3613,105 +3728,64 @@ ApplicationWindow {
         // The keys in groups, two columns of them on a wide window, one on a
         // narrow one, scrolling when even that doesn't fit.
         width: Math.min(win.width - 48, helpGrid.implicitWidth + leftPadding + rightPadding)
-        height: Math.min(win.height - 48, helpGrid.implicitHeight + topPadding + bottomPadding)
+        height: Math.min(win.height - 32, helpGrid.implicitHeight + helpHeader.height + 12 + topPadding + bottomPadding)
+
+        RowLayout {
+            id: helpHeader
+            anchors.left: parent.left
+            anchors.right: parent.right
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                text: qsTr("Keyboard shortcuts")
+                color: theme.colors.bright_foreground || theme.foreground
+                font.pixelSize: Math.round(win.uiSize * 4 / 3)
+                font.weight: Font.DemiBold
+            }
+            Label {
+                text: qsTr("Esc closes")
+                color: win.muted
+            }
+        }
 
         Flickable {
             anchors.fill: parent
+            anchors.topMargin: helpHeader.height + 12
             contentWidth: helpGrid.implicitWidth
             contentHeight: helpGrid.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
 
+            // Two columns of groups on a wide window, each running on by
+            // itself, so neither waits for the other's rows; one on a narrow one.
             GridLayout {
                 id: helpGrid
-                columns: win.width > 1100 ? 2 : 1
+                readonly property bool wide: win.width > 1100
+                columns: wide ? 2 : 1
                 columnSpacing: 40
-                rowSpacing: 18
                 // A popup is not an Item and doesn't inherit the window's
                 // mirroring, so its content opts in.
                 LayoutMirroring.enabled: win.rightToLeft
                 LayoutMirroring.childrenInherit: true
 
-                Repeater {
-                    model: [
-                        { title: qsTr("Reading"), keys: [
-                            { keys: "Space  PgDn", action: qsTr("Next page") },
-                            { keys: "Shift+Space  PgUp", action: qsTr("Previous page") },
-                            { keys: "→  ←", action: qsTr("Next or previous, as the book reads") },
-                            { keys: "↓ ↑  J K", action: qsTr("Next or previous page; scroll a PDF or comic") },
-                            { keys: "]  [  Home  End", action: qsTr("Next, previous, first or last section") },
-                            { keys: "S", action: qsTr("Reading settings: typeface, spacing, column") },
-                            { keys: "P", action: qsTr("Show time left, the page, or the percent read") },
-                            { keys: "A", action: qsTr("Change how pages turn") },
-                            { keys: "+  −  0", action: qsTr("Larger, smaller, or reset text and pages") },
-                            { keys: "F", action: qsTr("Full screen") } ] },
-                        { title: qsTr("Finding your way"), keys: [
-                            { keys: "T", action: qsTr("Contents") },
-                            { keys: "Ctrl+N", action: qsTr("Notebook: bookmarks, highlights and notes") },
-                            { keys: "G", action: qsTr("Skim the book, or go to a page") },
-                            { keys: "/  Ctrl+F", action: qsTr("Find in the book") },
-                            { keys: "N  Shift+N", action: qsTr("Next or previous match") },
-                            { keys: "Backspace", action: qsTr("Back after a jump; Shift+Backspace on again") },
-                            { keys: "Tab  Enter", action: qsTr("Choose a link or note on the page, and open it") } ] },
-                        { title: qsTr("Marking"), keys: [
-                            { keys: "B", action: qsTr("Bookmark the page, or remove its bookmark") },
-                            { keys: "H", action: qsTr("Highlight the words chosen; click one for a note or a color") },
-                            { keys: "Ctrl+C", action: qsTr("Copy the selected words") },
-                            { keys: "Delete", action: qsTr("In the notebook: remove a bookmark or highlight") },
-                            { keys: "C", action: qsTr("In the notebook: copy it all as Markdown") } ] },
-                        { title: qsTr("Comics and PDFs"), keys: [
-                            { keys: "D  W  I", action: qsTr("Two pages, fit to the width, tint like the theme") },
-                            { keys: "C", action: qsTr("Trim the white margins of a PDF's or comic's pages") },
-                            { keys: "V", action: qsTr("Read a comic panel by panel, or whole pages") },
-                            { keys: "R", action: qsTr("Read a comic or PDF right to left, as manga, or left to right") },
-                            { keys: "Ctrl+scroll", action: qsTr("Zoom a page around the pointer") } ] },
-                        { title: qsTr("Library"), keys: [
-                            { keys: "O", action: qsTr("Open a book or document") },
-                            { keys: "Enter  Delete", action: qsTr("Open or forget a book in the library") },
-                            { keys: "S  Tab  /  V", action: qsTr("Library: covers or a list, the order, which books, search") },
-                            { keys: "M", action: qsTr("Library: mark a book finished, or not") },
-                            { keys: "Esc", action: qsTr("Back to the library") },
-                            { keys: "?  Q", action: qsTr("Show or hide the shortcuts; quit") } ] }
-                    ]
-                    delegate: ColumnLayout {
-                        id: group
-                        required property var modelData
-                        Layout.alignment: Qt.AlignTop
-                        spacing: 5
-                        Label {
-                            text: group.modelData.title
-                            font.bold: true
-                            color: win.muted
-                        }
-                        GridLayout {
-                            columns: 2
-                            columnSpacing: 20
-                            rowSpacing: 5
-                            Repeater {
-                                model: group.modelData.keys
-                                delegate: Label {
-                                    required property var modelData
-                                    required property int index
-                                    // Keys in the first column, what they do in the second.
-                                    Layout.row: index
-                                    Layout.column: 0
-                                    text: modelData.keys
-                                    color: theme.accent
-                                    font.bold: true
-                                }
-                            }
-                            Repeater {
-                                model: group.modelData.keys
-                                delegate: Label {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.row: index
-                                    Layout.column: 1
-                                    text: modelData.action
-                                }
-                            }
-                        }
+                ColumnLayout {
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 12
+                    Repeater {
+                        model: helpGrid.wide ? [win.helpGroups[0], win.helpGroups[4]] : win.helpGroups
+                        delegate: HelpGroup {}
+                    }
+                }
+                ColumnLayout {
+                    Layout.alignment: Qt.AlignTop
+                    visible: helpGrid.wide
+                    spacing: 12
+                    Repeater {
+                        model: helpGrid.wide ? [win.helpGroups[1], win.helpGroups[2], win.helpGroups[3]] : []
+                        delegate: HelpGroup {}
                     }
                 }
             }
