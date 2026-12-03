@@ -504,6 +504,7 @@ private:
     QString m_columnWidth = "medium";
     bool m_justify = false;
     bool m_spread = false;
-    QString m_transition = "slide";
+    // As on a Kindle, pages change at once until the reader picks a turn.
+    QString m_transition = "none";
     QTimer m_saveTimer;
 };

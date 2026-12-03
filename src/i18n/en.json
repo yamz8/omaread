@@ -180,5 +180,6 @@
   "Zoom a page around the pointer": "Zoom a page around the pointer",
   "page %1": "page %1",
   "← → a page  ·  Shift+← → a chapter  ·  Enter to go  ·  Esc to stay": "← → a page  ·  Shift+← → a chapter  ·  Enter to go  ·  Esc to stay",
-  "↑ ↓ to choose  ·  ← → to change  ·  S to close": "↑ ↓ to choose  ·  ← → to change  ·  S to close"
+  "↑ ↓ to choose  ·  ← → to change  ·  S to close": "↑ ↓ to choose  ·  ← → to change  ·  S to close",
+  "Page turn": "Page turn"
 }

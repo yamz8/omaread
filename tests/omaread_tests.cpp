@@ -814,9 +814,9 @@ private slots:
         FakePicker picker;
         {
             Backend backend(state.path(), &picker);
-            QCOMPARE(backend.transition(), QString("slide"));
+            QCOMPARE(backend.transition(), QString("none"));
             backend.setTransition("sideways");
-            QCOMPARE(backend.transition(), QString("slide"));
+            QCOMPARE(backend.transition(), QString("none"));
             backend.setTransition("cover");
             backend.save();
         }

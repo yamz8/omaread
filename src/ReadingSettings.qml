@@ -40,7 +40,9 @@ Popup {
           options: [{ value: "narrow", label: qsTr("Narrow") }, { value: "medium", label: qsTr("Medium") },
                     { value: "wide", label: qsTr("Wide") }] },
         { key: "justify", label: qsTr("Alignment"),
-          options: [{ value: false, label: qsTr("Ragged") }, { value: true, label: qsTr("Justified") }] }
+          options: [{ value: false, label: qsTr("Ragged") }, { value: true, label: qsTr("Justified") }] },
+        { key: "transition", label: qsTr("Page turn"),
+          options: backend.transitions.map(kind => ({ value: kind, label: win.transitionName(kind) })) }
     ]
     function current(key) { return key === "size" ? 0 : backend[key] }
     function choose(key, value) {

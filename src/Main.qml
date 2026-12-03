@@ -581,6 +581,19 @@ ApplicationWindow {
         waiting.action()
         turnAnimation.restart()
     }
+    // A flipping page turns about the left of the text, not the window's
+    // edge, so it swings from beside the words like a book's page.
+    readonly property real turnSpine: Math.max(0, backend.paged ? spreadRow.x - view.contentX : prose.x - 24)
+    readonly property real turnLeaf: Math.max(1, turnArea.width - turnSpine)
+    // How far a flipping page has gone over: 0 lying on the right, 1 laid
+    // over onto the left. Turning back, the page comes the other way.
+    readonly property real turnOver: turnDirection > 0 ? turnProgress : 1 - turnProgress
+    // Where the page's free edge falls, from the spine, as it lifts toward
+    // the reader and goes over, so its shadow can start there.
+    function flipReach(over) {
+        const a = over * Math.PI
+        return turnLeaf * Math.cos(a) * 5 / (5 - Math.sin(a))
+    }
     function endTurn() {
         turnKind = ""
         turnProgress = 0
@@ -593,9 +606,14 @@ ApplicationWindow {
         from: 0
         to: 1
         // The book's one motion, and quick: Omarchy's apps keep the interface
-        // still, so a turn reads as the page moving and is over at once.
-        duration: win.turnKind === "flip" ? 300 : win.turnKind === "fade" ? 150 : win.turnKind === "cover" ? 220 : 180
-        easing.type: win.turnKind === "flip" ? Easing.InOutSine : win.turnKind === "fade" ? Easing.InOutQuad : Easing.OutCubic
+        // still, so a turn reads as the page moving and is over soon. A page
+        // that moves across starts softly, gathers pace and takes its time
+        // landing, on the curve most interfaces move by; a page turned over
+        // or faded keeps an even swing. The times are the usual ones for
+        // something that size moving that far.
+        duration: win.turnKind === "flip" ? 450 : win.turnKind === "fade" ? 220 : win.turnKind === "cover" ? 280 : 250
+        easing.type: win.turnKind === "flip" || win.turnKind === "fade" ? Easing.InOutSine : Easing.BezierSpline
+        easing.bezierCurve: [0.4, 0, 0.2, 1, 1, 1]
         onFinished: win.endTurn()
     }
     // If no frame comes, as when the window is hidden, the page still turns.
@@ -1370,26 +1388,22 @@ ApplicationWindow {
                     id: turnArea
                     anchors.fill: parent
                     anchors.bottomMargin: statusBar.height + (findBar.visible ? findBar.height : 0)
-                    clip: win.turnKind !== ""
+                    // A page turning over comes toward the reader, and may
+                    // stand a little past the reading area as it does.
+                    clip: win.turnKind !== "" && win.turnKind !== "flip"
 
                     Item {
                         id: stage
                         objectName: "stage"
-                        readonly property bool front: (win.turnKind === "cover" && win.turnDirection > 0)
-                                                      || (win.turnKind === "flip" && win.turnDirection < 0)
+                        readonly property bool front: win.turnKind === "cover" && win.turnDirection > 0
                         anchors.fill: parent
                         z: front ? 1 : 0
-                        // A fade goes out to the window's color and back in.
-                        opacity: win.turnKind === "fade" ? Math.max(0, 2 * win.turnProgress - 1) : 1
+                        // A fade takes the page out and the next one in, with only
+                        // a moment where both are faint, so two pages of words
+                        // barely show through each other and the page never
+                        // stands empty.
+                        opacity: win.turnKind === "fade" ? Math.max(0, Math.min(1, (win.turnProgress - 0.4) / 0.6)) : 1
                         transform: [
-                            // Turning back in a book, the page before swings in from the spine.
-                            Rotation {
-                                origin.x: 0
-                                origin.y: stage.height / 2
-                                distanceToPlane: 3 * stage.width
-                                axis { x: 0; y: 1; z: 0 }
-                                angle: win.turnKind === "flip" && win.turnDirection < 0 ? -90 * (1 - win.turnProgress) : 0
-                            },
                             Translate {
                                 x: win.turnKind === "slide" ? win.turnSide * stage.width * (1 - win.turnProgress)
                                  : win.turnKind === "cover" && win.turnDirection > 0 ? win.turnSide * stage.width * (1 - win.turnProgress) : 0
@@ -1691,13 +1705,21 @@ ApplicationWindow {
                             }
                         }
 
-                        // Shadow on a page swinging in.
+                        // A page sliding over another casts a narrow shadow just
+                        // past its edge, rather than darkening the page beneath.
                         Rectangle {
-                            anchors.fill: parent
-                            color: "black"
-                            opacity: win.turnKind === "flip" && win.turnDirection < 0 ? 0.4 * (1 - win.turnProgress)
-                                   : win.turnKind === "cover" && win.turnDirection < 0 ? 0.25 * (1 - win.turnProgress) : 0
-                            visible: opacity > 0
+                            id: coverEdgeIn
+                            readonly property bool onLeft: win.turnSide > 0
+                            visible: win.turnKind === "cover" && win.turnDirection > 0
+                            width: 28
+                            height: parent.height
+                            x: onLeft ? -width : parent.width
+                            opacity: 0.35
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: coverEdgeIn.onLeft ? "transparent" : "black" }
+                                GradientStop { position: 1; color: coverEdgeIn.onLeft ? "black" : "transparent" }
+                            }
                         }
                     }
 
@@ -1715,22 +1737,89 @@ ApplicationWindow {
                          : win.turnKind === "cover" && win.turnDirection < 0 ? -win.turnSide * width * win.turnProgress : 0
                         z: stage.front ? 0 : 1
                         textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
-                        opacity: win.turnKind === "fade" ? Math.max(0, 1 - 2 * win.turnProgress) : 1
+                        opacity: win.turnKind === "fade" ? Math.max(0, 1 - win.turnProgress / 0.6) : 1
+
+                        // A page sliding over another casts a narrow shadow just
+                        // past its edge, rather than darkening the page beneath.
+                        Rectangle {
+                            id: coverEdgeOut
+                            readonly property bool onLeft: win.turnSide < 0
+                            visible: win.turnKind === "cover" && win.turnDirection < 0
+                            width: 28
+                            height: parent.height
+                            x: onLeft ? -width : parent.width
+                            opacity: 0.35
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: coverEdgeOut.onLeft ? "transparent" : "black" }
+                                GradientStop { position: 1; color: coverEdgeOut.onLeft ? "black" : "transparent" }
+                            }
+                        }
+                    }
+
+                    // The page turning over casts a soft shadow on the page
+                    // beneath, beside its edge, longer the higher it stands.
+                    Rectangle {
+                        visible: win.turnKind === "flip"
+                        z: 1.5
+                        x: win.turnSpine + Math.max(0, win.flipReach(win.turnOver))
+                        width: win.turnLeaf * 0.3 * Math.sin(win.turnOver * Math.PI)
+                        height: parent.height
+                        opacity: 0.45 * Math.sin(win.turnOver * Math.PI)
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: "black" }
+                            GradientStop { position: 1; color: "transparent" }
+                        }
+                    }
+
+                    // The page turning over, from the spine to its edge. Going
+                    // forward it's the page being left; going back, the page
+                    // before, coming over from the left. It lifts toward the
+                    // reader, shows its back as it passes the spine, and is
+                    // gone as it lies down on the other side.
+                    ShaderEffectSource {
+                        id: leaf
+                        objectName: "leaf"
+                        readonly property bool turning: win.turnKind === "flip"
+                        readonly property bool back: win.turnOver > 0.5
+                        visible: turning
+                        sourceItem: turning ? (win.turnDirection > 0 ? snapshot : stage) : null
+                        hideSource: turning
+                        sourceRect: Qt.rect(win.turnSpine, 0, win.turnLeaf, turnArea.height)
+                        x: win.turnSpine
+                        z: 2
+                        width: win.turnLeaf
+                        height: turnArea.height
+                        textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+                        // One page is shown at a time, so there's no page on the
+                        // left for it to land on: it goes as it passes the spine.
+                        opacity: Math.max(0, Math.min(1, 1 - (win.turnOver - 0.5) / 0.22))
                         transform: Rotation {
-                            // Turning forward, the page swings away about the spine.
                             origin.x: 0
-                            origin.y: snapshot.height / 2
-                            distanceToPlane: 3 * snapshot.width
+                            origin.y: leaf.height / 2
+                            distanceToPlane: 5 * win.turnLeaf
                             axis { x: 0; y: 1; z: 0 }
-                            angle: win.turnKind === "flip" && win.turnDirection > 0 ? -90 * win.turnProgress : 0
+                            angle: -180 * win.turnOver
                         }
 
+                        // The back of the page: the words through the paper.
                         Rectangle {
                             anchors.fill: parent
-                            color: "black"
-                            opacity: win.turnKind === "flip" && win.turnDirection > 0 ? 0.4 * win.turnProgress
-                                   : win.turnKind === "cover" && win.turnDirection > 0 ? 0.25 * win.turnProgress : 0
-                            visible: opacity > 0
+                            visible: leaf.back
+                            color: theme.background
+                            opacity: 0.9
+                        }
+                        // Standing up off the book, it catches less light
+                        // toward its free edge.
+                        Rectangle {
+                            anchors.fill: parent
+                            opacity: 0.45 * Math.sin(win.turnOver * Math.PI)
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "transparent" }
+                                GradientStop { position: 1; color: "black" }
+                            }
                         }
                     }
                 }
