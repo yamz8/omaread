@@ -2628,13 +2628,36 @@ private slots:
         // Shift+Tab, as a keyboard sends it.
         QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
         QCOMPARE(backend.libraryFilter(), QString("all"));
-        QTest::keyClick(window, Qt::Key_Slash);
+        // The order's menu lists every order, the one chosen ticked.
+        auto *sortMenu = window->findChild<QObject *>("sortMenu");
+        QVERIFY(sortMenu);
+        QMetaObject::invokeMethod(sortMenu, "open");
+        QTRY_VERIFY(sortMenu->property("opened").toBool());
+        QCOMPARE(sortMenu->property("count").toInt(), 4);
+        QQuickItem *byAuthor = nullptr;
+        QMetaObject::invokeMethod(sortMenu, "itemAt", Q_RETURN_ARG(QQuickItem *, byAuthor), Q_ARG(int, 2));
+        QVERIFY(byAuthor);
+        QMetaObject::invokeMethod(byAuthor, "triggered");
+        QCOMPARE(backend.librarySort(), QString("author"));
+        QTRY_VERIFY(!sortMenu->property("visible").toBool());
+        // The library is searched as a book is: / brings a bar up along
+        // the foot, and Escape puts it away again.
         auto *shelfSearch = item(window->contentItem(), "shelfSearch");
+        auto *shelfFindBar = item(window->contentItem(), "shelfFindBar");
+        QVERIFY(!shelfFindBar->isVisible());
+        QTest::keyClick(window, Qt::Key_Slash);
+        QTRY_VERIFY(shelfSearch->hasActiveFocus());
+        QVERIFY(shelfFindBar->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!shelfFindBar->isVisible());
+        QTest::keyClick(window, Qt::Key_Slash);
         QTRY_VERIFY(shelfSearch->hasActiveFocus());
         // Typed into the search, a letter is a letter, not a key's action.
         typeInto(window, "long");
         auto *shelfList = item(window->contentItem(), "shelfList");
         QTRY_COMPARE(shelfList->property("count").toInt(), 1);
+        // The bar says how many books the words find.
+        QCOMPARE(item(window->contentItem(), "shelfFindStatus")->property("text").toString(), QString("1 book"));
         QVERIFY(backend.libraryView() == "list");
         // Enter opens the one found.
         QTest::keyClick(window, Qt::Key_Return);

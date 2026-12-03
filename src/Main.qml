@@ -70,7 +70,7 @@ ApplicationWindow {
                                  // From the moment it appears, not once its opening animation ends,
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
-                                 || lookup.visible || contents.visible || notebook.visible
+                                 || lookup.visible || contents.visible || notebook.visible || sortMenu.visible
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
     // A pane's list has the keys: Home, End and the page keys move in it.
@@ -402,11 +402,16 @@ ApplicationWindow {
         return sort === "title" ? qsTr("Title") : sort === "author" ? qsTr("Author")
              : sort === "progress" ? qsTr("Progress") : qsTr("Recent")
     }
+    function setSort(sort) {
+        backend.librarySort = sort
+        say(qsTr("In order of: %1").arg(sortName(sort)))
+    }
     function nextSort() {
         const sorts = ["recent", "title", "author", "progress"]
-        backend.librarySort = sorts[(sorts.indexOf(backend.librarySort) + 1) % sorts.length]
-        say(qsTr("In order of: %1").arg(sortName(backend.librarySort)))
+        setSort(sorts[(sorts.indexOf(backend.librarySort) + 1) % sorts.length])
     }
+    // The library's find bar, called up by / and put away when left empty.
+    property bool searchOpen: false
     function nextFilter(step) {
         const filters = ["all", "reading", "unread", "finished"]
         backend.libraryFilter = filters[(filters.indexOf(backend.libraryFilter) + step + filters.length) % filters.length]
@@ -1027,7 +1032,7 @@ ApplicationWindow {
     Shortcut { sequence: "T"; enabled: backend.open && !win.busy; onActivated: contents.open() }
     Shortcut { sequence: "Ctrl+N"; enabled: backend.open && !win.busy; onActivated: notebook.open() }
     Shortcut { sequence: "G"; enabled: win.reading; onActivated: skim.open() }
-    Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.shelfKeys && backend.library.length > 0; onActivated: shelfSearch.forceActiveFocus() }
+    Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.shelfKeys && backend.library.length > 0; onActivated: { win.searchOpen = true; shelfSearch.forceActiveFocus() } }
     Shortcut { sequences: ["/", StandardKey.Find]; enabled: backend.open && settled && !help.opened && !contents.visible && !notebook.visible && !skim.visible; onActivated: win.startFinding() }
     Shortcut { sequences: ["N", StandardKey.FindNext]; enabled: win.reading && backend.hitCount > 0; onActivated: backend.nextHit() }
     Shortcut { sequences: ["Shift+N", StandardKey.FindPrevious]; enabled: win.reading && backend.hitCount > 0; onActivated: backend.previousHit() }
@@ -1090,7 +1095,7 @@ ApplicationWindow {
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.topMargin: 40
-                    anchors.bottomMargin: 16
+                    anchors.bottomMargin: 16 + (shelfFindBar.visible ? shelfFindBar.height : 0)
                     anchors.leftMargin: Math.max(24, (parent.width - 1080) / 2)
                     anchors.rightMargin: anchors.leftMargin
                     spacing: 14
@@ -1119,16 +1124,6 @@ ApplicationWindow {
                                    stats.week > 0 ? qsTr("This week %1").arg(win.minutes(stats.week)) : "",
                                    stats.finishedThisYear > 0 ? qsTr("%Ln finished this year", "", stats.finishedThisYear) : ""]
                                   .filter(t => t !== "").join("  ·  ")
-                        }
-                        TextField {
-                            id: shelfSearch
-                            objectName: "shelfSearch"
-                            Layout.preferredWidth: 240
-                            placeholderText: qsTr("Search titles and authors")
-                            Material.roundedScale: theme.radius
-                            Keys.onEscapePressed: { text = ""; library.forceActiveFocus() }
-                            Keys.onDownPressed: library.forceActiveFocus()
-                            Keys.onReturnPressed: { library.forceActiveFocus(); win.openShelf() }
                         }
                     }
                     // Which books, in which order, and how they're shown.
@@ -1165,16 +1160,79 @@ ApplicationWindow {
                             }
                         }
                         Item { Layout.fillWidth: true }
-                        Label {
+                        // The order, as a menu that shows every choice; S still
+                        // steps through them, as ? says.
+                        Rectangle {
+                            id: sortButton
                             objectName: "shelfOrder"
-                            color: win.muted
-                            // The order, a click (or S) away from the next; the
-                            // keys are behind ?, not spelled out over the shelf.
-                            text: qsTr("Sort by: %1").arg(win.sortName(backend.librarySort))
+                            implicitWidth: sortRow.implicitWidth + 20
+                            implicitHeight: Math.round(win.uiSize * 2.1)
+                            radius: Math.min(4, theme.radius)
+                            color: sortArea.containsMouse || sortMenu.visible ? win.edge : "transparent"
+                            Accessible.role: Accessible.ButtonMenu
+                            Accessible.name: sortLabel.text
+                            Accessible.onPressAction: sortMenu.open()
+                            Row {
+                                id: sortRow
+                                anchors.centerIn: parent
+                                spacing: 8
+                                Label {
+                                    id: sortLabel
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Sort by: %1").arg(win.sortName(backend.librarySort))
+                                    color: win.muted
+                                }
+                                // A chevron, pointing at the menu below.
+                                Canvas {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 9
+                                    height: 5
+                                    readonly property color ink: win.muted
+                                    onInkChanged: requestPaint()
+                                    onPaint: {
+                                        const g = getContext("2d")
+                                        g.reset()
+                                        g.strokeStyle = ink
+                                        g.lineWidth = 1.5
+                                        g.lineCap = "round"
+                                        g.lineJoin = "round"
+                                        g.beginPath()
+                                        g.moveTo(1, 1)
+                                        g.lineTo(width / 2, height - 1)
+                                        g.lineTo(width - 1, 1)
+                                        g.stroke()
+                                    }
+                                }
+                            }
                             MouseArea {
+                                id: sortArea
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: win.nextSort()
+                                onClicked: sortMenu.visible ? sortMenu.close() : sortMenu.open()
+                            }
+                            Menu {
+                                id: sortMenu
+                                objectName: "sortMenu"
+                                y: parent.height + 4
+                                x: parent.width - width
+                                background: Rectangle {
+                                    implicitWidth: 180
+                                    color: win.panel
+                                    border.color: win.edge
+                                    radius: theme.radius
+                                }
+                                Repeater {
+                                    model: ["recent", "title", "author", "progress"]
+                                    delegate: MenuItem {
+                                        required property string modelData
+                                        text: win.sortName(modelData)
+                                        checkable: true
+                                        checked: backend.librarySort === modelData
+                                        onTriggered: win.setSort(modelData)
+                                    }
+                                }
+                                onClosed: library.forceActiveFocus()
                             }
                         }
                     }
@@ -1338,6 +1396,52 @@ ApplicationWindow {
                             color: win.muted
                             text: shelfSearch.text.trim() !== "" ? qsTr("No books match “%1”.").arg(shelfSearch.text.trim())
                                                                  : qsTr("No books here yet.")
+                        }
+                    }
+                }
+
+                // Searching the library, as a book is searched: / brings the bar
+                // up along the foot, the shelf narrows as words are typed, Enter
+                // opens the book chosen, Escape puts it away.
+                Rectangle {
+                    id: shelfFindBar
+                    objectName: "shelfFindBar"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: shelfFindRow.implicitHeight + 16
+                    visible: backend.library.length > 0 && (win.searchOpen || shelfSearch.text !== "")
+                    color: win.panel
+
+                    RowLayout {
+                        id: shelfFindRow
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        spacing: 16
+
+                        FindField {
+                            id: shelfSearch
+                            objectName: "shelfSearch"
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 480
+                            placeholder: qsTr("Search titles and authors")
+                            onActiveFocusChanged: if (!activeFocus && text === "") win.searchOpen = false
+                            Keys.onEscapePressed: { text = ""; win.searchOpen = false; library.forceActiveFocus() }
+                            Keys.onDownPressed: library.forceActiveFocus()
+                            Keys.onReturnPressed: { library.forceActiveFocus(); win.openShelf() }
+                            Keys.onEnterPressed: { library.forceActiveFocus(); win.openShelf() }
+                        }
+                        Label {
+                            objectName: "shelfFindStatus"
+                            Layout.fillWidth: true
+                            color: win.muted
+                            font.family: win.mono
+                            font.pixelSize: win.figureSize
+                            elide: Text.ElideRight
+                            text: shelfSearch.text.trim() === "" ? ""
+                                : win.shelf.length === 0 ? qsTr("No matches")
+                                : qsTr("%Ln books", "", win.shelf.length)
                         }
                     }
                 }
@@ -1957,13 +2061,12 @@ ApplicationWindow {
                         anchors.rightMargin: 16
                         spacing: 16
 
-                        TextField {
+                        FindField {
                             id: findField
                             objectName: "findField"
                             Layout.fillWidth: true
                             Layout.maximumWidth: 480
-                            placeholderText: qsTr("Find in the book")
-                            Material.roundedScale: theme.radius
+                            placeholder: qsTr("Find in the book")
                             function submit(backwards) {
                                 if (text.trim() === "")
                                     return
@@ -2116,7 +2219,7 @@ ApplicationWindow {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: 24
-            anchors.bottomMargin: Math.round(win.uiSize * 0.8)
+            anchors.bottomMargin: Math.round(win.uiSize * 0.8) + (shelfFindBar.visible ? shelfFindBar.height : 0)
             visible: win.toast !== "" && !backend.open && backend.error === ""
             text: win.toast
             color: theme.accent
