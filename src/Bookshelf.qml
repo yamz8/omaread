@@ -87,14 +87,21 @@ Flickable {
     // and Peace as thick as a spine goes; until then by its file's size, by
     // the logarithm, so a scanned PDF's megabytes count for less.
     // Never thinner than its title needs, though: one too long for a line
-    // down the spine is given the width for two, as a short book with a
-    // long title is bound with a wider spine to letter it.
+    // down the spine is given the width for two, or more, as a short book
+    // with a long title is bound with a wider spine to letter it. The
+    // shorter the books stand, in a small window, the more it takes.
     function spineWidth(book, h) {
         const byLength = (book.length || 0) > 0
             ? 18 + 8.5 * Math.log2(1 + book.length / 20000)
             : 24 + 9 * Math.log2(1 + (book.size || 0) / 1048576)
-        const oneLine = (book.title || "").length * 6.5 <= h * 0.74
-        return Math.round(Math.max(oneLine ? 22 : 32, Math.min(58, byLength)))
+        return Math.round(Math.max(titleWidth(book, h), Math.min(58, byLength)))
+    }
+    // The least width that letters a title, at the smallest size it's set
+    // in: a line of it or more down a spine this tall, with room for
+    // a word not breaking where it would.
+    function titleWidth(book, h) {
+        const lines = Math.ceil((book.title || "").length * 6.5 / (h * 0.74 * 0.85))
+        return lines <= 1 ? 22 : lines === 2 ? 32 : lines === 3 ? 44 : 56
     }
     // A series stands at one height, as a set is bound.
     function heightOf(book) {
@@ -639,7 +646,7 @@ Flickable {
                     readonly property string titleText: slot.modelData.title || ""
                     readonly property bool smallCaps: face === 2 && titleText.length <= 18
                     readonly property int titleSize: Math.round(Math.max(10, Math.min(15, spine.width * 0.42)))
-                    readonly property int lines: spine.width >= 30 ? 2 : 1
+                    readonly property int lines: spine.width >= 54 ? 4 : spine.width >= 42 ? 3 : spine.width >= 30 ? 2 : 1
                     // The author's surname at the foot, as spines have it, where
                     // the title still goes at its full size beside it: never at
                     // the title's cost.
