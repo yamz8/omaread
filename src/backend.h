@@ -420,6 +420,9 @@ private:
         qint64 added = 0;
         // Forgotten, though its file stays in a watched folder.
         bool hidden = false;
+        // The cover's own color, as "#rrggbb", and the cover file it was
+        // taken from: a new cover has its color found again.
+        QString tone, toneOf;
     };
     struct Loaded {
         std::shared_ptr<Book> book;
@@ -474,6 +477,10 @@ private:
     bool m_coverBusy = false;
     QString coverFile(const QString &path) const;
     void fillCovers();
+    // Each cover's color, found in the background from its saved image.
+    QSet<QString> m_toneTried;
+    bool m_toneBusy = false;
+    void fillTones();
     void saveCover(const std::shared_ptr<Book> &book);
     // Watched folders.
     QStringList m_folders;

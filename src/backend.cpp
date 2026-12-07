@@ -146,7 +146,8 @@ void Backend::readState() {
                     book.value("progress").toDouble(-1), {}, {},
                     book.value("finished").toBool(), qint64(book.value("finishedAt").toDouble()),
                     book.value("rightToLeft").toInt(-1),
-                    qint64(book.value("added").toDouble()), book.value("hidden").toBool()};
+                    qint64(book.value("added").toDouble()), book.value("hidden").toBool(),
+                    book.value("tone").toString(), book.value("toneOf").toString()};
         for (const QJsonValue &mark : book.value("highlights").toArray()) {
             const QJsonObject m = mark.toObject();
             Highlight h{m.value("section").toInt(), m.value("start").toInt(), m.value("end").toInt(),
@@ -180,6 +181,7 @@ void Backend::save() {
                                  {"progress", entry.progress}, {"finished", entry.finished},
                                  {"added", double(entry.added)}, {"hidden", entry.hidden},
                                  {"rightToLeft", entry.rightToLeft}, {"finishedAt", double(entry.finishedAt)},
+                                 {"tone", entry.tone}, {"toneOf", entry.toneOf},
                                  {"highlights", [&] {
                                       QJsonArray marks;
                                       for (const Highlight &h : entry.highlights)
@@ -259,6 +261,8 @@ QVariantList Backend::library() const {
                             {"marks", int(entry.highlights.size() + entry.bookmarks.size())},
                             // Most recently opened, or for one never opened, arrived.
                             {"recent", double(entry.opened > 0 ? entry.opened : entry.added)},
+                            // The cover's own color, for a spine drawn without its picture.
+                            {"tone", entry.toneOf == QFileInfo(coverFile(entry.path)).fileName() ? entry.tone : QString()},
                             {"cover", QFileInfo::exists(coverFile(entry.path))
                                           ? QUrl::fromLocalFile(coverFile(entry.path)).toString() : QString()}};
     }
@@ -780,8 +784,10 @@ void Backend::saveCover(const std::shared_ptr<Book> &book) {
     auto *watcher = new QFutureWatcher<bool>(this);
     connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
         watcher->deleteLater();
-        if (watcher->result())
+        if (watcher->result()) {
             emit libraryChanged();
+            fillTones();
+        }
     });
     const QString directory = m_coverDirectory;
     watcher->setFuture(QtConcurrent::run([book, file, directory] {
@@ -818,6 +824,7 @@ void Backend::fillCovers() {
                 m_coverRetry.start();
                 break;
             }
+        fillTones();
         return;
     }
     const QString path = it->path, file = coverFile(path), directory = m_coverDirectory;
@@ -858,6 +865,92 @@ void Backend::fillCovers() {
             out.setDirectWriteFallback(false);
             found.cover = out.open(QIODevice::WriteOnly)
                           && cover.convertToFormat(QImage::Format_RGB32).save(&out, "JPG", 85) && out.commit();
+        }
+        return found;
+    }));
+}
+
+// A cover's color: the hue most of its colored part is, by how strong it
+// is there, as a binder would choose cloth to go with a jacket; or, for a
+// cover with little color, its plain average.
+static QColor coverTone(const QImage &cover) {
+    const QImage small = cover.scaled(24, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                             .convertToFormat(QImage::Format_RGB32);
+    constexpr int buckets = 12;
+    double weight[buckets] = {}, red[buckets] = {}, green[buckets] = {}, blue[buckets] = {};
+    double r = 0, g = 0, b = 0, colored = 0;
+    const int count = small.width() * small.height();
+    for (int y = 0; y < small.height(); ++y)
+        for (int x = 0; x < small.width(); ++x) {
+            const QColor c = QColor::fromRgb(small.pixel(x, y));
+            r += c.redF(), g += c.greenF(), b += c.blueF();
+            float h, s, v;
+            c.getHsvF(&h, &s, &v);
+            if (h < 0 || s < 0.2f || v < 0.15f || v > 0.97f)
+                continue;
+            const int k = std::min(buckets - 1, int(h * buckets));
+            const double w = s * v;
+            weight[k] += w, red[k] += c.redF() * w, green[k] += c.greenF() * w, blue[k] += c.blueF() * w;
+            colored += w;
+        }
+    if (count == 0)
+        return {};
+    if (colored < count * 0.06)
+        return QColor::fromRgbF(r / count, g / count, b / count);
+    int best = 0;
+    double bestWeight = -1;
+    for (int k = 0; k < buckets; ++k) {
+        const double w = weight[(k + buckets - 1) % buckets] + weight[k] + weight[(k + 1) % buckets];
+        if (w > bestWeight)
+            best = k, bestWeight = w;
+    }
+    double tr = 0, tg = 0, tb = 0;
+    for (int k : {(best + buckets - 1) % buckets, best, (best + 1) % buckets})
+        tr += red[k], tg += green[k], tb += blue[k];
+    return QColor::fromRgbF(tr / bestWeight, tg / bestWeight, tb / bestWeight);
+}
+
+// The colors of the covers saved since they were last looked at, all in one
+// pass off the window's thread.
+void Backend::fillTones() {
+    if (m_toneBusy)
+        return;
+    QList<std::pair<QString, QString>> wanted;
+    for (const Entry &entry : std::as_const(m_library)) {
+        const QString file = coverFile(entry.path);
+        if (entry.toneOf != QFileInfo(file).fileName() && !m_toneTried.contains(file) && QFileInfo::exists(file))
+            wanted.append({entry.path, file});
+    }
+    if (wanted.isEmpty())
+        return;
+    for (const auto &[path, file] : std::as_const(wanted))
+        m_toneTried.insert(file);
+    m_toneBusy = true;
+    using Found = QList<std::tuple<QString, QString, QString>>;
+    auto *watcher = new QFutureWatcher<Found>(this);
+    connect(watcher, &QFutureWatcher<Found>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        m_toneBusy = false;
+        bool changed = false;
+        for (const auto &[path, file, tone] : watcher->result())
+            for (Entry &entry : m_library)
+                if (entry.path == path && coverFile(path) == file) {
+                    entry.tone = tone;
+                    entry.toneOf = QFileInfo(file).fileName();
+                    changed = true;
+                }
+        if (changed) {
+            scheduleSave();
+            emit libraryChanged();
+        }
+        fillTones();
+    });
+    watcher->setFuture(QtConcurrent::run([wanted] {
+        Found found;
+        for (const auto &[path, file] : wanted) {
+            const QImage image(file);
+            const QColor tone = image.isNull() ? QColor() : coverTone(image);
+            found.append({path, file, tone.isValid() ? tone.name() : QString()});
         }
         return found;
     }));

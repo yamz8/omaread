@@ -522,7 +522,12 @@ Flickable {
                     radius: Math.min(2, theme.radius)
                     clip: true
                     opacity: slot.modelData.exists === false ? 0.45 : 1
-                    color: Qt.tint(theme.background, Qt.rgba(hue.r, hue.g, hue.b, shelf.spineStyle === "cloth" ? 0.42 : 0.5))
+                    color: shelf.spineStyle === "cloth" && slot.modelData.tone ? cloth
+                           : Qt.tint(theme.background, Qt.rgba(hue.r, hue.g, hue.b, shelf.spineStyle === "cloth" ? 0.42 : 0.5))
+                    // Cloth dyed the cover's color, as a binder would match a
+                    // jacket: deeper and richer than the print, as bookcloth is.
+                    readonly property color cloth: Qt.hsla(hue.hslHue, Math.min(0.62, hue.hslSaturation * 1.35 + 0.1),
+                                                           Math.max(0.17, Math.min(0.3, hue.hslLightness * 0.75)), 1)
                     // Cloth is lettered and banded in gilt.
                     readonly property color gilt: Qt.tint(theme.foreground, Qt.rgba(gold.r, gold.g, gold.b, 0.55))
                     readonly property color gold: theme.colors.yellow || theme.accent
@@ -534,8 +539,10 @@ Flickable {
                         // Qt's positive turn brings the left edge nearer; the spine's goes back.
                         angle: -slot.angle
                     }
-                    // The same color as the cover the library draws for it.
-                    readonly property color hue: {
+                    // The cover's own color; for a book without one, the same
+                    // color as the cover the library draws for it.
+                    readonly property color hue: slot.modelData.tone ? slot.modelData.tone : drawnHue
+                    readonly property color drawnHue: {
                         const names = ["blue", "green", "magenta", "cyan", "red", "yellow"]
                         return theme.colors[names[shelf.hash(slot.modelData.title || "") % names.length]] || theme.accent
                     }
