@@ -1257,6 +1257,44 @@ private slots:
         QCOMPARE(backend.sectionCount(), 2);
     }
 
+    // Two volumes of a series make a set; opening one keeps it in the set.
+    void backendKeepsASeriesThroughOpening() {
+        QTemporaryDir state, files;
+        auto volume = [&](const QString &name, int place) {
+            const QByteArray opf = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+                "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
+                "<dc:title>" + name.toUtf8() + "</dc:title>"
+                "<meta id=\"c1\" property=\"belongs-to-collection\">Oz</meta>"
+                "<meta property=\"collection-type\" refines=\"#c1\">series</meta>"
+                "<meta property=\"group-position\" refines=\"#c1\">" + QByteArray::number(place) + "</meta>"
+                "</metadata><manifest><item id=\"one\" href=\"one.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+                "<spine><itemref idref=\"one\"/></spine></package>";
+            const QByteArray container = "<?xml version=\"1.0\"?><container version=\"1.0\" "
+                "xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles>"
+                "<rootfile full-path=\"content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
+            const QByteArray chapter = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+                "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>One</title></head><body><p>Words.</p></body></html>";
+            const QString path = files.path() + "/" + name + ".epub";
+            return writeZip(path, {{"mimetype", "application/epub+zip"}, {"META-INF/container.xml", container},
+                                   {"content.opf", opf}, {"one.xhtml", chapter}}) ? path : QString();
+        };
+        const QString first = volume("Wizard", 1), second = volume("Land", 2);
+        FakePicker picker;
+        Backend backend(state.path(), &picker);
+        backend.openFile(first);
+        QTRY_VERIFY(backend.isOpen());
+        backend.openFile(second);
+        QTRY_COMPARE(backend.title(), QString("Land"));
+        auto series = [&](const QString &title) {
+            for (const QVariant &book : backend.library())
+                if (book.toMap().value("title") == title)
+                    return std::make_pair(book.toMap().value("series").toString(), book.toMap().value("seriesIndex").toDouble());
+            return std::make_pair(QString(), 0.0);
+        };
+        QCOMPARE(series("Wizard"), std::make_pair(QString("Oz"), 1.0));
+        QCOMPARE(series("Land"), std::make_pair(QString("Oz"), 2.0));
+    }
+
     void backendSearchesAndFollowsLinks() {
         QTemporaryDir state, files;
         FakePicker picker;

@@ -237,6 +237,12 @@ void Backend::scheduleSave() {
     m_saveTimer.start();
 }
 
+// A file as it stands: its size and when it last changed.
+static QString fileStamp(const QString &path) {
+    const QFileInfo info(path);
+    return QString::number(info.size()) + ':' + QString::number(info.lastModified().toMSecsSinceEpoch());
+}
+
 QVariantList Backend::library() const {
     // A series is bound alike: in the color of the first of its volumes here
     // whose cover has one, whatever is filtered out of sight.
@@ -709,6 +715,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     qint64 finishedAt = 0;
     int rightToLeft = -1;
     qint64 added = 0;
+    QString tone, toneOf;
     const auto it = std::find_if(m_library.begin(), m_library.end(),
                                  [&](const Entry &entry) { return entry.path == m_book->path; });
     if (it != m_library.end()) {
@@ -720,11 +727,15 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         finishedAt = it->finishedAt;
         rightToLeft = it->rightToLeft;
         added = it->added;
+        tone = it->tone;
+        toneOf = it->toneOf;
         m_library.erase(it);
     }
     m_library.prepend(Entry{m_book->path, m_book->title, m_book->author, m_book->kindName(), m_section,
                             m_book->sectionCount(), m_position, QDateTime::currentMSecsSinceEpoch(), progress(),
-                            bookmarks, highlights, finished, finishedAt, rightToLeft, added, false});
+                            bookmarks, highlights, finished, finishedAt, rightToLeft, added, false, tone, toneOf,
+                            // Its series as the book just read says, for this version of its file.
+                            m_book->series, m_book->seriesIndex, fileStamp(m_book->path)});
     // Enough to find any recent book again without the list becoming an
     // archive; books in a watched folder stay whatever their age.
     int opened = 0;
@@ -794,11 +805,6 @@ QString Backend::coverFile(const QString &path) const {
     return m_coverDirectory + '/' + QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex() + ".jpg";
 }
 
-// A file as it stands: its size and when it last changed.
-static QString fileStamp(const QString &path) {
-    const QFileInfo info(path);
-    return QString::number(info.size()) + ':' + QString::number(info.lastModified().toMSecsSinceEpoch());
-}
 
 void Backend::saveCover(const std::shared_ptr<Book> &book) {
     const QString file = coverFile(book->path);

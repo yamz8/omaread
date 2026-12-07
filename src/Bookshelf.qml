@@ -376,16 +376,16 @@ Flickable {
                         GradientStop { position: 1; color: shelf.boardTop }
                     }
                 }
-                // Its front edge, lit along the top.
+                // Its front edge, running on from the top without a seam, as
+                // one board, falling into shade below.
                 Rectangle {
                     y: top.y + top.height
                     width: parent.width
                     height: shelf.edge
                     gradient: Gradient {
-                        GradientStop { position: 0; color: Qt.lighter(shelf.board, 1.12) }
+                        GradientStop { position: 0; color: shelf.boardTop }
                         GradientStop { position: 1; color: Qt.darker(shelf.board, 1.12) }
                     }
-                    Rectangle { width: parent.width; height: 1; color: Qt.rgba(1, 1, 1, 0.12) }
                     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.rgba(0, 0, 0, 0.3) }
                 }
             }
