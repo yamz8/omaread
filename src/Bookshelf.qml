@@ -484,16 +484,25 @@ Flickable {
                                  : spine.hasArt ? Qt.rgba(1, 1, 1, 0.3) : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.3)
                         }
                     }
-                    // The title, down the spine.
+                    // The title, down the spine, between the bands: on one line
+                    // if it will go, on two across a thick spine, a little
+                    // smaller before it's cut short.
                     Label {
                         anchors.centerIn: parent
-                        width: spine.height * 0.7
+                        width: Math.round(spine.height * 0.74)
+                        height: spine.width - 6
                         rotation: 90
                         horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
                         text: slot.modelData.title || ""
                         font.family: "Noto Serif"
                         font.bold: true
                         font.pixelSize: Math.round(Math.max(10, Math.min(15, spine.width * 0.42)))
+                        fontSizeMode: Text.Fit
+                        minimumPixelSize: 9
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: spine.width >= 30 ? 2 : 1
+                        lineHeight: 0.9
                         elide: Text.ElideRight
                         color: shelf.spineStyle === "cloth" ? spine.gilt : spine.hasArt ? "#f4f1ea" : theme.foreground
                     }
