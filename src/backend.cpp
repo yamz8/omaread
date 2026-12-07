@@ -245,9 +245,59 @@ static QString fileStamp(const QString &path) {
     return QString::number(info.size()) + ':' + QString::number(info.lastModified().toMSecsSinceEpoch());
 }
 
+// A set whose cover is all but grey has no color of its own to be bound in,
+// and a shelf of them stands as one dun row: each is given a bookcloth, as
+// sets are bound, oxblood or navy or bottle green, the one furthest in hue
+// from the sets beside it, a colored cover's set keeping its own.
+static void bindApart(QHash<QString, std::pair<double, QString>> &tones) {
+    static const QStringList cloths = {"#6e2b2b", "#27395e", "#2e4d37", "#8a6a3f", "#5c2842",
+                                       "#3e5470", "#2c5559", "#857033", "#7a4a2a"};
+    const auto hueOf = [](const QColor &color) { return color.hslHueF() * 360; };
+    const auto apart = [](double a, double b) {
+        const double d = std::fmod(std::abs(a - b), 360.0);
+        return std::min(d, 360 - d);
+    };
+    QStringList names = tones.keys(), grey;
+    names.sort();
+    QList<double> taken;
+    for (const QString &name : names) {
+        const QColor color(tones[name].second);
+        if (color.hslSaturationF() >= 0.12)
+            taken.append(hueOf(color));
+        else
+            grey.append(name);
+    }
+    QStringList free = cloths;
+    for (const QString &name : grey) {
+        if (free.isEmpty())
+            break;
+        // Where it starts looking: by its name, the same from one run to the
+        // next, as qHash isn't.
+        uint seed = 0;
+        for (const QChar c : name)
+            seed = seed * 31 + c.unicode();
+        const int start = int(seed % uint(free.size()));
+        int best = start;
+        double bestApart = -1;
+        for (int i = 0; i < free.size(); ++i) {
+            const int at = (start + i) % free.size();
+            double nearest = 180;
+            for (double hue : taken)
+                nearest = std::min(nearest, apart(hue, hueOf(QColor(free[at]))));
+            if (nearest > bestApart + 1) {
+                bestApart = nearest;
+                best = at;
+            }
+        }
+        taken.append(hueOf(QColor(free[best])));
+        tones[name].second = free.takeAt(best);
+    }
+}
+
 QVariantList Backend::library() const {
     // A series is bound alike: in the color of the first of its volumes here
-    // whose cover has one, whatever is filtered out of sight.
+    // whose cover has one, whatever is filtered out of sight; or, where that
+    // cover is all but grey, in a cloth of its own, apart from the others'.
     // Only two volumes or more make a set: a lone one stands as any book.
     QHash<QString, std::pair<double, QString>> seriesTone;
     QHash<QString, int> volumes;
@@ -262,6 +312,7 @@ QVariantList Backend::library() const {
         if (it == seriesTone.cend() || entry.seriesIndex < it->first)
             seriesTone.insert(entry.series, {entry.seriesIndex, entry.tone});
     }
+    bindApart(seriesTone);
     QVariantList list;
     for (const Entry &entry : m_library) {
         if (entry.hidden)
