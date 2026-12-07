@@ -25,6 +25,8 @@ Flickable {
     // "wash", its colors alone; "cloth", plain, in the theme's colors.
     property string spineStyle: "printed"
     readonly property bool coverEdge: spineStyle === "printed" || spineStyle === "cover"
+    // A printed rule's weight.
+    readonly property real rule: 1.25
     property int currentIndex: 0
     // The book held out to look at, or -1.
     property int peeking: -1
@@ -123,7 +125,15 @@ Flickable {
         const used = model.length > 0 ? row + 1 : 0
         if (fullBleed) {
             const rows = Math.max(used + (footCovered ? 1 : 0), perView)
-            return { slots: slots, rows: rows, height: rows * rowHeight, used: rows * rowHeight }
+            // A bookend after the last book, where its shelf has room for one.
+            let end = null
+            if (slots.length > 0) {
+                const last = slots[slots.length - 1]
+                const after = last.x + last.span - gap + 1
+                if (after + 30 <= width - inset)
+                    end = { x: after, row: last.row }
+            }
+            return { slots: slots, rows: rows, height: rows * rowHeight, used: rows * rowHeight, end: end }
         }
         const rows = Math.max(used, Math.ceil((height - caseTop) / rowHeight), 1)
         return { slots: slots, rows: rows, height: caseTop + rows * rowHeight + 6,
@@ -173,6 +183,64 @@ Flickable {
             contentY = Math.max(0, rowTop)
         else if (rowBottom > contentY + seen)
             contentY = Math.min(Math.max(0, contentHeight + bottomMargin - height), rowBottom - seen)
+    }
+
+    // The books chosen and their order, as words: when they change, the
+    // shelf's new books come in softly rather than all at once.
+    property string arrangement: ""
+    property real settled: 1
+    onArrangementChanged: settling.restart()
+    NumberAnimation {
+        id: settling
+        target: shelf
+        property: "settled"
+        from: 0.35
+        to: 1
+        duration: 240
+        easing.type: Easing.OutCubic
+    }
+
+    // A bookend after the last book, holding the row up: a plate of the
+    // case's own stuff, lit on its face, with its shadow on the wall.
+    Item {
+        readonly property var end: shelf.layout.end || null
+        // Over the case, under any book held out past it.
+        z: 0.5
+        visible: end !== null && shelf.fullBleed
+        opacity: shelf.settled
+        width: 12
+        height: Math.round(shelf.bookHeight * 0.46)
+        x: end ? (win.rightToLeft ? shelf.width - end.x - width : end.x) : 0
+        y: end ? shelf.floorOf(end.row) - height : 0
+        Rectangle {
+            x: win.rightToLeft ? -width : parent.width
+            y: 4
+            width: 14
+            height: parent.height - 4
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0 : 0.32) }
+                GradientStop { position: 1; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0.32 : 0) }
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: 3
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.lighter(shelf.board, 1.55) }
+                GradientStop { position: 0.4; color: Qt.lighter(shelf.board, 1.25) }
+                GradientStop { position: 1; color: Qt.darker(shelf.board, 1.1) }
+            }
+        }
+        // Its foot, under the books, its edge showing on the board.
+        Rectangle {
+            x: win.rightToLeft ? 0 : -18
+            y: parent.height - 2
+            width: 25
+            height: 2
+            color: Qt.darker(shelf.board, 1.05)
+        }
     }
 
     // Scrolling a shelf at a time: the view always ends on a board.
@@ -262,13 +330,14 @@ Flickable {
                     width: parent.width - 2 * shelf.side
                     height: shelf.headroom + shelf.bookHeight
                     color: shelf.wall
-                    // Under the board above.
+                    // The light, from the room in front and above: it falls
+                    // on the wall low down, and leaves it dark under the board.
                     Rectangle {
-                        width: parent.width
-                        height: 34
+                        anchors.fill: parent
                         gradient: Gradient {
-                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.32) }
-                            GradientStop { position: 1; color: "transparent" }
+                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.42) }
+                            GradientStop { position: 0.3; color: "transparent" }
+                            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.035) }
                         }
                     }
                     // Beside the sides.
@@ -311,9 +380,12 @@ Flickable {
                     y: top.y + top.height
                     width: parent.width
                     height: shelf.edge
-                    color: shelf.board
-                    Rectangle { width: parent.width; height: 1; color: shelf.line }
-                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.rgba(0, 0, 0, 0.25) }
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Qt.lighter(shelf.board, 1.12) }
+                        GradientStop { position: 1; color: Qt.darker(shelf.board, 1.12) }
+                    }
+                    Rectangle { width: parent.width; height: 1; color: Qt.rgba(1, 1, 1, 0.12) }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.rgba(0, 0, 0, 0.3) }
                 }
             }
         }
@@ -345,6 +417,47 @@ Flickable {
         }
     }
 
+    // Each book's shadows, behind every book: on the wall beside it, away
+    // from the light, and on the board at its foot. Where it stands, not
+    // where it's lifted to, as a shadow on the wall stays.
+    Repeater {
+        model: shelf.count
+        delegate: Item {
+            required property int index
+            readonly property var place: shelf.layout.slots[index] || { x: 0, row: 0, w: 0, h: 0, span: 0 }
+            readonly property real shown: shelf.shown(place.w, place.h, shelf.resting)
+            readonly property real start: place.x + Math.max(0, (place.span - shown) / 2)
+            x: win.rightToLeft ? shelf.width - start - shown : start
+            y: shelf.floorOf(place.row) - place.h
+            width: shown
+            height: place.h
+            visible: place.span > 0
+            opacity: shelf.settled
+            Rectangle {
+                x: win.rightToLeft ? -width : parent.width
+                y: Math.round(parent.height * 0.06)
+                width: 12
+                height: parent.height - y
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0 : 0.34) }
+                    GradientStop { position: 1; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0.34 : 0) }
+                }
+            }
+            Rectangle {
+                x: -3
+                y: parent.height - 3
+                width: parent.width + 6
+                height: 7
+                radius: 3
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.45) }
+                    GradientStop { position: 1; color: "transparent" }
+                }
+            }
+        }
+    }
+
     // The books by count, each reading its own entry: the library's list
     // is new whenever a cover or a place is saved, and rebuilding every book
     // then would lose a click pressed across it.
@@ -367,7 +480,7 @@ Flickable {
             readonly property bool held: index === shelf.peeking
             z: held ? 3 : current ? 2 : hover.containsMouse ? 1 : 0
             // Gone from the shelf while it's taken down and opened.
-            opacity: current && opening.running ? 0 : 1
+            opacity: (current && opening.running ? 0 : 1) * shelf.settled
 
             Accessible.role: Accessible.ListItem
             Accessible.name: win.bookDescription(modelData)
@@ -480,7 +593,11 @@ Flickable {
                             readonly property int foot: Math.round(spine.height * 0.93)
                             y: index === 0 ? head : index === 1 ? head + 5 : index === 2 ? foot - 5 : foot
                             width: spine.width
-                            height: 1
+                            // A touch over a point: on a screen scaled by a fraction,
+                            // drawn large and shrunk by the compositor, a hairline
+                            // falls between the screen's pixels and comes out thin
+                            // on one book and full on the next; this one doesn't.
+                            height: shelf.rule
                             color: spine.hasArt ? Qt.rgba(0.957, 0.945, 0.918, 0.45)
                                  : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.35)
                         }
@@ -500,28 +617,83 @@ Flickable {
                             color: Qt.rgba(spine.gilt.r, spine.gilt.g, spine.gilt.b, thick ? 0.75 : 0.6)
                         }
                     }
+                    // How the title is set, chosen by the title as the color is,
+                    // so a row is many books, not one book many times: bold, as
+                    // most are; in a book weight; or, when short, in small capitals.
+                    readonly property int face: shelf.hash((slot.modelData.title || "") + "·") % 3
+                    readonly property string titleText: slot.modelData.title || ""
+                    readonly property bool smallCaps: face === 2 && titleText.length <= 18
+                    readonly property int titleSize: Math.round(Math.max(10, Math.min(15, spine.width * 0.42)))
+                    readonly property int lines: spine.width >= 30 ? 2 : 1
+                    // The author's surname at the foot, as spines have it, where
+                    // the title still goes at its full size beside it: never at
+                    // the title's cost.
+                    readonly property string surname: {
+                        const words = (slot.modelData.author || "").trim().split(/\s+/)
+                        return words.length > 0 ? words[words.length - 1] : ""
+                    }
+                    readonly property real length: spine.height * 0.74
+                    TextMetrics {
+                        id: titleWidth
+                        font: title.font
+                        text: spine.titleText
+                    }
+                    TextMetrics {
+                        id: authorWidth
+                        font: byline.font
+                        text: byline.text
+                    }
+                    // The name whole, or not at all; and no more than a fifth of
+                    // the spine.
+                    readonly property real authorLength: Math.ceil(authorWidth.advanceWidth) + 4
+                    readonly property bool withAuthor: surname.length > 1 && spine.width >= 24
+                        && authorLength <= spine.height * 0.2
+                        && titleWidth.advanceWidth <= (length - authorLength - 8) * (lines > 1 ? 1.7 : 1)
+                    readonly property color ink: shelf.spineStyle === "cloth" ? spine.gilt : spine.hasArt ? "#f4f1ea" : theme.foreground
                     // The title, down the spine, between the bands: on one line
                     // if it will go, on two across a thick spine, a little
                     // smaller before it's cut short.
                     Label {
+                        id: title
                         anchors.centerIn: parent
+                        anchors.verticalCenterOffset: spine.withAuthor ? -(spine.authorLength + 8) / 2 : 0
                         z: spine.flat ? 2 : 0
-                        width: Math.round(spine.height * 0.74)
+                        width: Math.round(spine.length - (spine.withAuthor ? spine.authorLength + 8 : 0))
                         height: spine.width - 6
                         rotation: 90
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
-                        text: slot.modelData.title || ""
+                        text: spine.titleText
                         font.family: "Noto Serif"
-                        font.bold: true
-                        font.pixelSize: Math.round(Math.max(10, Math.min(15, spine.width * 0.42)))
+                        font.weight: spine.face === 1 ? Font.Normal : spine.smallCaps ? Font.DemiBold : Font.Bold
+                        font.capitalization: spine.smallCaps ? Font.SmallCaps : Font.MixedCase
+                        font.letterSpacing: spine.smallCaps ? 0.6 : 0
+                        font.pixelSize: spine.titleSize
                         fontSizeMode: Text.Fit
                         minimumPixelSize: 9
                         wrapMode: Text.WordWrap
-                        maximumLineCount: spine.width >= 30 ? 2 : 1
+                        maximumLineCount: spine.lines
                         lineHeight: 0.9
                         elide: Text.ElideRight
-                        color: shelf.spineStyle === "cloth" ? spine.gilt : spine.hasArt ? "#f4f1ea" : theme.foreground
+                        color: spine.ink
+                    }
+                    Label {
+                        id: byline
+                        visible: spine.withAuthor
+                        anchors.centerIn: parent
+                        anchors.verticalCenterOffset: spine.length / 2 - spine.authorLength / 2
+                        z: spine.flat ? 2 : 0
+                        width: spine.authorLength
+                        height: spine.width - 6
+                        rotation: 90
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: spine.surname.toUpperCase()
+                        font.family: "Noto Serif"
+                        font.pixelSize: Math.max(8, Math.min(10, Math.round(spine.titleSize * 0.66)))
+                        font.letterSpacing: 0.8
+                        color: spine.ink
+                        opacity: 0.8
                     }
                     // Rounded, as a spine is: darker at its edges, over all that's
                     // printed on it, so the title and rules go round with it.
@@ -596,6 +768,22 @@ Flickable {
                 onPressAndHold: { shelf.currentIndex = slot.index; shelf.peeking = slot.index }
                 onReleased: if (shelf.peeking === slot.index) shelf.peeking = -1
                 onCanceled: if (shelf.peeking === slot.index) shelf.peeking = -1
+            }
+        }
+    }
+
+    // The board above shades the books' heads as it does the wall.
+    Repeater {
+        model: shelf.fullBleed ? shelf.layout.rows : 0
+        delegate: Rectangle {
+            required property int index
+            z: 10
+            y: shelf.caseTop + index * shelf.rowHeight
+            width: shelf.width
+            height: Math.round(shelf.headroom + shelf.bookHeight * 0.22)
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.3) }
+                GradientStop { position: 1; color: "transparent" }
             }
         }
     }

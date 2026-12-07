@@ -1380,6 +1380,7 @@ ApplicationWindow {
                             faceOut: backend.libraryView === "display"
                             fullBleed: true
                             spineStyle: backend.spineStyle
+                            arrangement: backend.libraryFilter + "|" + backend.librarySort + "|" + shelfSearch.text.trim()
                             footCovered: shelfFindBar.visible
                             model: win.shelf
                             onActivated: win.openShelf()
