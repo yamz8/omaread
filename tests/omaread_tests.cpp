@@ -2462,6 +2462,54 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
+    // On a shelf, Space held takes a book out from the first moment, and
+    // again once a book's been opened and put away: the library has the keys
+    // whenever it's shown, not the window.
+    void windowHoldsABookOutAtOnce() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        writeText(books.filePath("one.md"), "# One\nText.\n");
+        writeText(books.filePath("two.md"), "# Two\nText.\n");
+        backend.setFolders({books.path()});
+        backend.setLibraryView("shelf");
+        backend.setTransition("none");
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        auto *bookshelf = item(window->contentItem(), "bookshelf");
+        QTRY_VERIFY(bookshelf->isVisible());
+
+        QTest::keyPress(window, Qt::Key_Space);
+        QCOMPARE(bookshelf->property("peeking").toInt(), bookshelf->property("currentIndex").toInt());
+        QTest::keyRelease(window, Qt::Key_Space);
+        QCOMPARE(bookshelf->property("peeking").toInt(), -1);
+
+        backend.openFile(books.filePath("one.md"));
+        QTRY_VERIFY(backend.isOpen());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!backend.isOpen());
+        QTRY_VERIFY(window->property("browsing").toBool());
+        QTest::keyPress(window, Qt::Key_Space);
+        QCOMPARE(bookshelf->property("peeking").toInt(), bookshelf->property("currentIndex").toInt());
+        QTest::keyRelease(window, Qt::Key_Space);
+        QCOMPARE(bookshelf->property("peeking").toInt(), -1);
+    }
+
     void windowReadsFromTheKeyboard() {
         // A temp language, theme and library, so the test never depends on the desktop's.
         QTemporaryDir dir, files;

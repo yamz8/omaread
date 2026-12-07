@@ -120,6 +120,10 @@ ApplicationWindow {
     // A dialog closing gives the keys back to the page.
     function giveKeysBack() { view.forceActiveFocus() }
     readonly property bool browsing: !backend.open && !busy && settled
+    // The library has the keys whenever it's shown, from the start and back
+    // from a book, as Space held on a shelf needs them to come to it, not to
+    // the window, nor to a book put away.
+    onBrowsingChanged: if (browsing && !searchOpen) library.forceActiveFocus()
     readonly property bool shelfKeys: browsing && !shelfSearch.activeFocus
 
     // Hyprland sizes a new window once it's on screen, so the first frames
