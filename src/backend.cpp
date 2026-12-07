@@ -72,6 +72,9 @@ Backend::Backend(const QString &stateDirectory, FilePicker *picker, QObject *par
     m_scanTimer.setSingleShot(true);
     m_scanTimer.setInterval(400);
     connect(&m_scanTimer, &QTimer::timeout, this, &Backend::scanFolders);
+    m_coverRetry.setSingleShot(true);
+    m_coverRetry.setInterval(3000);
+    connect(&m_coverRetry, &QTimer::timeout, this, &Backend::fillCovers);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_scanTimer, qOverload<>(&QTimer::start));
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(800);
@@ -122,8 +125,10 @@ void Backend::readState() {
     m_wordsPerMinute = std::clamp(state.value("wordsPerMinute").toDouble(defaultWordsPerMinute), 80.0, 900.0);
     if (const QString value = state.value("progressShows").toString(); progressModes().contains(value))
         m_progressShows = value;
-    if (const QString value = state.value("libraryView").toString(); value == "grid" || value == "list")
+    if (const QString value = state.value("libraryView").toString(); QStringList{"grid", "list", "shelf", "display"}.contains(value))
         m_libraryView = value;
+    if (const QString value = state.value("spineStyle").toString(); spineStyles().contains(value))
+        m_spineStyle = value;
     if (const QString value = state.value("librarySort").toString(); QStringList{"recent", "title", "author", "progress"}.contains(value))
         m_librarySort = value;
     if (const QString value = state.value("libraryFilter").toString(); QStringList{"all", "reading", "unread", "finished"}.contains(value))
@@ -208,6 +213,7 @@ void Backend::save() {
                  days.insert(it.key(), std::round(it.value()));
              return days;
          }()}, {"librarySort", m_librarySort}, {"libraryFilter", m_libraryFilter},
+        {"spineStyle", m_spineStyle},
         {"books", books}};
     QDir().mkpath(QFileInfo(m_stateFile).path());
     // Atomic, so a crash mid-write never loses the whole library.
@@ -245,6 +251,8 @@ QVariantList Backend::library() const {
                             {"fileName", QFileInfo(entry.path).fileName()},
                             {"progress", entry.finished ? 1.0 : std::clamp(progress, 0.0, 1.0)},
                             {"exists", QFileInfo::exists(entry.path)},
+                            // How thick its spine stands on the shelf.
+                            {"size", double(QFileInfo(entry.path).size())},
                             {"finished", entry.finished},
                             {"started", entry.opened > 0},
                             // What forgetting the book would lose, so the library can ask first.
@@ -758,11 +766,17 @@ QString Backend::coverFile(const QString &path) const {
     return m_coverDirectory + '/' + QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex() + ".jpg";
 }
 
+// A file as it stands: its size and when it last changed.
+static QString fileStamp(const QString &path) {
+    const QFileInfo info(path);
+    return QString::number(info.size()) + ':' + QString::number(info.lastModified().toMSecsSinceEpoch());
+}
+
 void Backend::saveCover(const std::shared_ptr<Book> &book) {
     const QString file = coverFile(book->path);
     if (QFileInfo::exists(file))
         return;
-    m_coverTried.insert(book->path);
+    m_coverTried.insert(book->path, fileStamp(book->path));
     auto *watcher = new QFutureWatcher<bool>(this);
     connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
         watcher->deleteLater();
@@ -791,13 +805,23 @@ void Backend::fillCovers() {
     if (m_coverBusy)
         return;
     const auto it = std::find_if(m_library.begin(), m_library.end(), [&](const Entry &entry) {
-        return !entry.hidden && !m_coverTried.contains(entry.path) && QFileInfo::exists(entry.path)
-               && !QFileInfo::exists(coverFile(entry.path));
+        return !entry.hidden && QFileInfo::exists(entry.path) && !QFileInfo::exists(coverFile(entry.path))
+               && m_coverTried.value(entry.path) != fileStamp(entry.path);
     });
-    if (it == m_library.end())
+    if (it == m_library.end()) {
+        // A file tried while it was still changing, as one downloading is:
+        // look again in a moment, until it has been still for a while.
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (auto tried = m_coverTried.cbegin(); tried != m_coverTried.cend(); ++tried)
+            if (!QFileInfo::exists(coverFile(tried.key()))
+                && now - QFileInfo(tried.key()).lastModified().toMSecsSinceEpoch() < 30000) {
+                m_coverRetry.start();
+                break;
+            }
         return;
+    }
     const QString path = it->path, file = coverFile(path), directory = m_coverDirectory;
-    m_coverTried.insert(path);
+    m_coverTried.insert(path, fileStamp(path));
     m_coverBusy = true;
     struct Found {
         QString title, author, kind;

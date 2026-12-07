@@ -957,6 +957,24 @@ private slots:
         backend.openFile(books.filePath("third.md"));
         QTRY_VERIFY(backend.isOpen());
         QCOMPARE(backend.library().size(), 3);
+        backend.close();
+        // One that arrives half written, as a download does, is read again
+        // once it's whole: its own title, not its file's.
+        QTemporaryDir made;
+        QFile whole(writeEpub(made.path()));
+        QVERIFY(whole.open(QIODevice::ReadOnly));
+        const QByteArray bytes = whole.readAll();
+        writeText(books.filePath("late.epub"), bytes.left(bytes.size() / 2));
+        const auto titleOf = [&](const QString &file) {
+            for (const QVariant &book : backend.library())
+                if (book.toMap().value("path").toString() == books.filePath(file))
+                    return book.toMap().value("title").toString();
+            return QString();
+        };
+        QTRY_COMPARE(titleOf("late.epub"), QString("Late"));
+        QTest::qWait(1200);
+        writeText(books.filePath("late.epub"), bytes);
+        QTRY_COMPARE_WITH_TIMEOUT(titleOf("late.epub"), QString("A Small & Quiet Book"), 10000);
     }
 
     void backendKeepsCoversAndFinishedBooks() {
@@ -2621,10 +2639,88 @@ private slots:
         // V shows a list, S another order, Tab other books, / a search.
         QTest::keyClick(window, Qt::Key_V);
         QCOMPARE(backend.libraryView(), QString("list"));
+        // V again stands the books on a shelf, where the arrows go along it.
+        QTest::keyClick(window, Qt::Key_V);
+        QCOMPARE(backend.libraryView(), QString("shelf"));
+        // L changes how the spines look, the cover's edge first, and round.
+        QCOMPARE(backend.spineStyle(), QString("cover"));
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(backend.spineStyle(), QString("wash"));
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(backend.spineStyle(), QString("cloth"));
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(backend.spineStyle(), QString("cover"));
+        auto *bookshelf = item(window->contentItem(), "bookshelf");
+        QTRY_VERIFY(bookshelf->isVisible());
+        QCOMPARE(bookshelf->property("count").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(bookshelf->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Left);
+        QCOMPARE(bookshelf->property("currentIndex").toInt(), 0);
+        // Space held takes the chosen book out to look at; let go, it goes back.
+        QCOMPARE(bookshelf->property("peeking").toInt(), -1);
+        QTest::keyPress(window, Qt::Key_Space);
+        QCOMPARE(bookshelf->property("peeking").toInt(), 0);
+        QTest::keyRelease(window, Qt::Key_Space);
+        QCOMPARE(bookshelf->property("peeking").toInt(), -1);
+        auto *opening = item(window->contentItem(), "opening");
+        // So does the mouse, held on a book, and the held press opens nothing.
+        {
+            QQuickItem *held = nullptr;
+            QMetaObject::invokeMethod(bookshelf, "currentBook", Q_RETURN_ARG(QQuickItem *, held));
+            QVERIFY(held);
+            const QPoint at = held->mapToScene(QPointF(held->width() / 2, held->height() / 2)).toPoint();
+            QTest::mousePress(window, Qt::LeftButton, {}, at);
+            QTRY_COMPARE(bookshelf->property("peeking").toInt(), 0);
+            QTest::mouseRelease(window, Qt::LeftButton, {}, at);
+            QCOMPARE(bookshelf->property("peeking").toInt(), -1);
+            QVERIFY(!backend.isOpen());
+            // One click takes it down and opens it.
+            backend.setTransition("slide");
+            QTest::mouseClick(window, Qt::LeftButton, {}, at);
+            QTRY_VERIFY(opening->property("running").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(!opening->property("running").toBool(), 5000);
+            QTRY_VERIFY(backend.isOpen() || window->findChild<QObject *>("passwordDialog")->property("visible").toBool());
+            backend.setTransition("none");
+            if (!backend.isOpen()) {
+                QTest::keyClick(window, Qt::Key_Escape);
+                QTRY_VERIFY(!window->findChild<QObject *>("passwordDialog")->property("visible").toBool());
+            } else {
+                QTest::keyClick(window, Qt::Key_Escape);
+                QTRY_VERIFY(!backend.isOpen());
+            }
+        }
+        // With pages that move, Enter takes a book down and opens it: one
+        // that asks no password.
+        const QVariantList onShelf = bookshelf->property("model").toList();
+        for (int i = 0; i < onShelf.size() && onShelf.at(i).toMap().value("kind") != "markdown"; ++i)
+            QTest::keyClick(window, Qt::Key_Right);
+        backend.setTransition("slide");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(opening->property("running").toBool());
+        QTRY_VERIFY(backend.isOpen());
+        QTRY_VERIFY_WITH_TIMEOUT(!opening->property("running").toBool(), 5000);
+        QCOMPARE(backend.kind(), QString("markdown"));
+        backend.setTransition("none");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!backend.isOpen());
+        // V again turns the books' covers to the room, on the same shelf.
+        QTest::keyClick(window, Qt::Key_V);
+        QCOMPARE(backend.libraryView(), QString("display"));
+        QVERIFY(bookshelf->property("faceOut").toBool());
+        // Round to the covers, and on to the list.
+        QTest::keyClick(window, Qt::Key_V);
+        QCOMPARE(backend.libraryView(), QString("grid"));
+        QTest::keyClick(window, Qt::Key_V);
+        QCOMPARE(backend.libraryView(), QString("list"));
         QTest::keyClick(window, Qt::Key_S);
         QCOMPARE(backend.librarySort(), QString("title"));
         QTest::keyClick(window, Qt::Key_Tab);
         QCOMPARE(backend.libraryFilter(), QString("reading"));
+        // With the bar that holds the filters put away, the title says the
+        // shelf holds only some books.
+        QTRY_VERIFY(item(window->contentItem(), "shelfShowing")->isVisible());
+        QCOMPARE(item(window->contentItem(), "shelfShowing")->property("text").toString(), QString("Reading"));
         // Shift+Tab, as a keyboard sends it.
         QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
         QCOMPARE(backend.libraryFilter(), QString("all"));
@@ -2651,6 +2747,26 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!shelfFindBar->isVisible());
         QTest::keyClick(window, Qt::Key_Slash);
+        QTRY_VERIFY(shelfSearch->hasActiveFocus());
+        // The filters and the order are on the bar: Tab steps through the
+        // filters from the field, and the bar stays up.
+        QVERIFY(!item(window->contentItem(), "shelfShowing")->isVisible());
+        QTest::keyClick(window, Qt::Key_Tab);
+        QCOMPARE(backend.libraryFilter(), QString("reading"));
+        QVERIFY(shelfSearch->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Tab, Qt::ShiftModifier);
+        QCOMPARE(backend.libraryFilter(), QString("all"));
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(backend.libraryFilter(), QString("all"));
+        QVERIFY(item(window->contentItem(), "shelfOrder")->isVisible());
+        // Choosing an order keeps the bar up, the words' place ready.
+        QMetaObject::invokeMethod(sortMenu, "open");
+        QTRY_VERIFY(sortMenu->property("opened").toBool());
+        QVERIFY(shelfFindBar->isVisible());
+        QMetaObject::invokeMethod(sortMenu, "close");
+        QTRY_VERIFY(!sortMenu->property("visible").toBool());
+        QVERIFY(shelfFindBar->isVisible());
         QTRY_VERIFY(shelfSearch->hasActiveFocus());
         // Typed into the search, a letter is a letter, not a key's action.
         typeInto(window, "long");

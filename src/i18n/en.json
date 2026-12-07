@@ -91,8 +91,8 @@
   "Less than a minute left in book": "Less than a minute left in book",
   "Less than a minute left in chapter": "Less than a minute left in chapter",
   "Library": "Library",
-  "Library: covers or a list, the order, which books, search": "Library: covers or a list, the order, which books, search",
   "Library: mark a book finished, or not": "Library: mark a book finished, or not",
+  "Library: the order, which books, search, and covers, a list or a shelf": "Library: the order, which books, search, and covers, a list or a shelf",
   "Line spacing": "Line spacing",
   "Look up": "Look up",
   "Look up online": "Look up online",
@@ -185,5 +185,9 @@
   "page %1": "page %1",
   "← → a page  ·  Shift+← → a chapter  ·  Enter to go  ·  Esc to stay": "← → a page  ·  Shift+← → a chapter  ·  Enter to go  ·  Esc to stay",
   "↑ ↓ to choose  ·  ← → to change  ·  S to close": "↑ ↓ to choose  ·  ← → to change  ·  S to close",
-  "Page turn": "Page turn"
+  "Page turn": "Page turn",
+  "Cloth": "Cloth",
+  "Colors": "Colors",
+  "Shelf: how the spines look": "Shelf: how the spines look",
+  "Spines: %1": "Spines: %1"
 }

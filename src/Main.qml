@@ -71,6 +71,7 @@ ApplicationWindow {
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
                                  || lookup.visible || contents.visible || notebook.visible || sortMenu.visible
+                                 || opening.running
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
     // A pane's list has the keys: Home, End and the page keys move in it.
@@ -397,7 +398,8 @@ ApplicationWindow {
                                   : sort === "progress" ? b.progress - a.progress
                                   : b.recent - a.recent)
     }
-    readonly property var shelfView: backend.libraryView === "grid" ? shelfGrid : shelfList
+    readonly property var shelfView: backend.libraryView === "grid" ? shelfGrid
+                                   : backend.libraryView === "shelf" || backend.libraryView === "display" ? bookshelf : shelfList
     function sortName(sort) {
         return sort === "title" ? qsTr("Title") : sort === "author" ? qsTr("Author")
              : sort === "progress" ? qsTr("Progress") : qsTr("Recent")
@@ -410,8 +412,31 @@ ApplicationWindow {
         const sorts = ["recent", "title", "author", "progress"]
         setSort(sorts[(sorts.indexOf(backend.librarySort) + 1) % sorts.length])
     }
-    // The library's find bar, called up by / and put away when left empty.
+    // The library's find bar, called up by / and put away by Escape, with
+    // the words in it, or by opening a book.
     property bool searchOpen: false
+    function closeShelfFind() {
+        shelfSearch.text = ""
+        searchOpen = false
+        library.forceActiveFocus()
+    }
+    function filterName(key) {
+        return key === "reading" ? qsTr("Reading") : key === "unread" ? qsTr("Not started")
+             : key === "finished" ? qsTr("Finished") : qsTr("All")
+    }
+    // Covers, a list, a bookshelf of spines, or one of covers, in turn.
+    function nextView() {
+        const views = ["grid", "list", "shelf", "display"]
+        backend.libraryView = views[(views.indexOf(backend.libraryView) + 1) % views.length]
+    }
+    function spineName(style) {
+        return style === "wash" ? qsTr("Colors") : style === "cloth" ? qsTr("Cloth") : qsTr("Cover")
+    }
+    function nextSpine() {
+        const styles = ["cover", "wash", "cloth"]
+        backend.spineStyle = styles[(styles.indexOf(backend.spineStyle) + 1) % styles.length]
+        say(qsTr("Spines: %1").arg(spineName(backend.spineStyle)))
+    }
     function nextFilter(step) {
         const filters = ["all", "reading", "unread", "finished"]
         backend.libraryFilter = filters[(filters.indexOf(backend.libraryFilter) + step + filters.length) % filters.length]
@@ -425,10 +450,22 @@ ApplicationWindow {
             backend.forgetPath(book.path)
     }
     function shelfBook() { return shelf[Math.max(0, Math.min(shelfView.currentIndex, shelf.length - 1))] }
+    // On the bookshelf, a book is taken down and opened, unless pages are
+    // set to change at once, when the book does too.
     function openShelf() {
         const book = shelfBook()
-        if (book)
+        if (!book || opening.running)
+            return
+        bookshelf.peeking = -1
+        shelfSearch.text = ""
+        searchOpen = false
+        const shown = shelfView === bookshelf ? bookshelf.currentBook() : null
+        if (shown && backend.transition !== "none" && book.exists) {
+            const from = shown.coverPlace(opening)
+            opening.start(book, from.rect, from.angle)
+        } else {
             backend.openFile(book.path)
+        }
     }
     // Arrows move through the covers as they're laid out, in any direction.
     // Home, End and the page keys in a pane's list: first, last, or a pane
@@ -448,6 +485,8 @@ ApplicationWindow {
 
     function moveShelf(key) {
         const view = shelfView
+        if (view === bookshelf)
+            return bookshelf.move(key, rightToLeft)
         if (view === shelfGrid) {
             const forward = (key === Qt.Key_Right) !== rightToLeft
             if (key === Qt.Key_Left || key === Qt.Key_Right)
@@ -921,6 +960,8 @@ ApplicationWindow {
             backend.dismissError()
         else if (finding)
             stopFinding()
+        else if (!backend.open && (searchOpen || shelfSearch.text !== ""))
+            closeShelfFind()
         else if (win.visibility === Window.FullScreen)
             win.showNormal()
         else if (backend.open)
@@ -1069,7 +1110,8 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: "S"; enabled: win.shelfKeys; onActivated: win.nextSort() }
-    Shortcut { sequence: "V"; enabled: win.shelfKeys; onActivated: backend.libraryView = backend.libraryView === "grid" ? "list" : "grid" }
+    Shortcut { sequence: "V"; enabled: win.shelfKeys; onActivated: win.nextView() }
+    Shortcut { sequence: "L"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.nextSpine() }
     Shortcut { sequence: "Tab"; enabled: win.shelfKeys; onActivated: win.nextFilter(1) }
     Shortcut { sequences: ["Backtab", "Shift+Backtab", "Shift+Tab"]; enabled: win.shelfKeys; onActivated: win.nextFilter(-1) }
 
@@ -1080,6 +1122,22 @@ ApplicationWindow {
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
         enabled: win.settled
+        // On a shelf, Space held takes the chosen book out to look at, and
+        // letting go puts it back. Here, as every key comes up through this,
+        // wherever the focus was left.
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Space && win.shelfView === bookshelf && win.shelfKeys) {
+                if (!event.isAutoRepeat)
+                    bookshelf.peeking = bookshelf.currentIndex
+                event.accepted = true
+            }
+        }
+        Keys.onReleased: event => {
+            if (event.key === Qt.Key_Space && !event.isAutoRepeat && bookshelf.peeking >= 0) {
+                bookshelf.peeking = -1
+                event.accepted = true
+            }
+        }
         opacity: win.settled ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 100 } }
 
@@ -1091,24 +1149,57 @@ ApplicationWindow {
             // a grid of covers or a list, in the order and with the books chosen.
             Item {
                 objectName: "library"
+                // On the shelf the window is the bookcase: wall to wall, its
+                // title on the case's top board, the bar over the lowest shelf.
+                readonly property bool cased: win.shelfView === bookshelf
 
                 ColumnLayout {
+                    id: libraryColumn
                     anchors.fill: parent
-                    anchors.topMargin: 40
-                    anchors.bottomMargin: 16 + (shelfFindBar.visible ? shelfFindBar.height : 0)
-                    anchors.leftMargin: Math.max(24, (parent.width - 1080) / 2)
+                    anchors.topMargin: parent.cased ? 0 : 40
+                    anchors.bottomMargin: parent.cased ? 0 : 16 + (shelfFindBar.visible ? shelfFindBar.height : 0)
+                    anchors.leftMargin: parent.cased ? 0 : Math.max(24, (parent.width - 1080) / 2)
                     anchors.rightMargin: anchors.leftMargin
-                    spacing: 14
+                    spacing: parent.cased ? 0 : 14
                     visible: backend.library.length > 0
 
-                    RowLayout {
+                    // The title, and on the shelf the case's top board it's on.
+                    Rectangle {
+                        objectName: "caseTop"
+                        readonly property bool cased: libraryColumn.parent.cased
                         Layout.fillWidth: true
+                        // On the shelf, nothing but the books: the case is the title.
+                        visible: !cased
+                        implicitHeight: titleRow.implicitHeight
+                        color: "transparent"
+                    RowLayout {
+                        id: titleRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
                         spacing: 16
                         Label {
                             horizontalAlignment: Text.AlignLeft
                             text: qsTr("Library")
                             font.pixelSize: win.uiSize * 2
                             font.bold: true
+                        }
+                        // Not every book, with the bar that says so put away: which
+                        // ones, a click away from the bar to choose others.
+                        Label {
+                            objectName: "shelfShowing"
+                            Layout.alignment: Qt.AlignBaseline
+                            visible: backend.libraryFilter !== "all" && !shelfFindBar.visible && backend.library.length > 0
+                            text: win.filterName(backend.libraryFilter)
+                            color: showingArea.containsMouse ? theme.foreground : theme.accent
+                            font.pixelSize: Math.round(win.uiSize * 1.3)
+                            MouseArea {
+                                id: showingArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { win.searchOpen = true; shelfSearch.forceActiveFocus() }
+                            }
                         }
                         // Time spent reading, and books finished, once there's any.
                         Label {
@@ -1126,117 +1217,7 @@ ApplicationWindow {
                                   .filter(t => t !== "").join("  ·  ")
                         }
                     }
-                    // Which books, in which order, and how they're shown.
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-                        Repeater {
-                            model: [{ key: "all", label: qsTr("All") }, { key: "reading", label: qsTr("Reading") },
-                                    { key: "unread", label: qsTr("Not started") }, { key: "finished", label: qsTr("Finished") }]
-                            delegate: Rectangle {
-                                id: chip
-                                required property var modelData
-                                readonly property bool chosen: backend.libraryFilter === modelData.key
-                                Accessible.role: Accessible.RadioButton
-                                Accessible.name: chipLabel.text
-                                Accessible.checked: chosen
-                                Accessible.onPressAction: backend.libraryFilter = modelData.key
-                                implicitWidth: chipLabel.implicitWidth + 24
-                                implicitHeight: Math.round(win.uiSize * 2.1)
-                                radius: Math.min(4, theme.radius)
-                                color: chosen ? theme.accent : "transparent"
-                                border.color: chosen ? "transparent" : theme.colors.selection
-                                Label {
-                                    id: chipLabel
-                                    anchors.centerIn: parent
-                                    text: chip.modelData.label + "  " + win.number(win.countIn(chip.modelData.key))
-                                    color: chip.chosen ? theme.accentForeground : theme.foreground
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: backend.libraryFilter = chip.modelData.key
-                                }
-                            }
-                        }
-                        Item { Layout.fillWidth: true }
-                        // The order, as a menu that shows every choice; S still
-                        // steps through them, as ? says.
-                        Rectangle {
-                            id: sortButton
-                            objectName: "shelfOrder"
-                            implicitWidth: sortRow.implicitWidth + 20
-                            implicitHeight: Math.round(win.uiSize * 2.1)
-                            radius: Math.min(4, theme.radius)
-                            color: sortArea.containsMouse || sortMenu.visible ? win.edge : "transparent"
-                            Accessible.role: Accessible.ButtonMenu
-                            Accessible.name: sortLabel.text
-                            Accessible.onPressAction: sortMenu.open()
-                            Row {
-                                id: sortRow
-                                anchors.centerIn: parent
-                                spacing: 8
-                                Label {
-                                    id: sortLabel
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: qsTr("Sort by: %1").arg(win.sortName(backend.librarySort))
-                                    color: win.muted
-                                }
-                                // A chevron, pointing at the menu below.
-                                Canvas {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 9
-                                    height: 5
-                                    readonly property color ink: win.muted
-                                    onInkChanged: requestPaint()
-                                    onPaint: {
-                                        const g = getContext("2d")
-                                        g.reset()
-                                        g.strokeStyle = ink
-                                        g.lineWidth = 1.5
-                                        g.lineCap = "round"
-                                        g.lineJoin = "round"
-                                        g.beginPath()
-                                        g.moveTo(1, 1)
-                                        g.lineTo(width / 2, height - 1)
-                                        g.lineTo(width - 1, 1)
-                                        g.stroke()
-                                    }
-                                }
-                            }
-                            MouseArea {
-                                id: sortArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: sortMenu.visible ? sortMenu.close() : sortMenu.open()
-                            }
-                            Menu {
-                                id: sortMenu
-                                objectName: "sortMenu"
-                                y: parent.height + 4
-                                x: parent.width - width
-                                background: Rectangle {
-                                    implicitWidth: 180
-                                    color: win.panel
-                                    border.color: win.edge
-                                    radius: theme.radius
-                                }
-                                Repeater {
-                                    model: ["recent", "title", "author", "progress"]
-                                    delegate: MenuItem {
-                                        required property string modelData
-                                        text: win.sortName(modelData)
-                                        checkable: true
-                                        checked: backend.librarySort === modelData
-                                        onTriggered: win.setSort(modelData)
-                                    }
-                                }
-                                onClosed: library.forceActiveFocus()
-                            }
-                        }
                     }
-
                     // The books shown: a grid of covers, or a list.
                     FocusScope {
                         id: library
@@ -1252,7 +1233,9 @@ ApplicationWindow {
                             readonly property int columns: Math.max(2, Math.floor(width / 190))
                             cellWidth: Math.floor(width / columns)
                             cellHeight: Math.round(cellWidth * 1.5) + Math.round(win.uiSize * 4.4)
-                            model: win.shelf
+                            // By count, each reading its own entry: the list is new whenever a cover
+                            // or a place is saved, and rebuilding every item would lose a click.
+                            model: win.shelf.length
                             currentIndex: 0
                             highlightMoveDuration: 0
                             keyNavigationEnabled: false
@@ -1261,7 +1244,7 @@ ApplicationWindow {
                             delegate: Item {
                                 id: card
                                 required property int index
-                                required property var modelData
+                                readonly property var modelData: win.shelf[index] || ({})
                                 width: GridView.view.cellWidth
                                 height: GridView.view.cellHeight
                                 readonly property bool current: GridView.isCurrentItem
@@ -1318,7 +1301,9 @@ ApplicationWindow {
                             visible: backend.libraryView === "list"
                             clip: true
                             spacing: 2
-                            model: win.shelf
+                            // By count, each reading its own entry: the list is new whenever a cover
+                            // or a place is saved, and rebuilding every item would lose a click.
+                            model: win.shelf.length
                             currentIndex: 0
                             highlightMoveDuration: 0
                             keyNavigationEnabled: false
@@ -1327,7 +1312,7 @@ ApplicationWindow {
                             delegate: Rectangle {
                                 id: row
                                 required property int index
-                                required property var modelData
+                                readonly property var modelData: win.shelf[index] || ({})
                                 width: ListView.view.width
                                 height: Math.round(win.uiSize * 5)
                                 radius: Math.min(4, theme.radius)
@@ -1386,6 +1371,19 @@ ApplicationWindow {
                             }
                         }
 
+                        Bookshelf {
+                            id: bookshelf
+                            objectName: "bookshelf"
+                            anchors.fill: parent
+                            visible: backend.libraryView === "shelf" || backend.libraryView === "display"
+                            faceOut: backend.libraryView === "display"
+                            fullBleed: true
+                            spineStyle: backend.spineStyle
+                            footCovered: shelfFindBar.visible
+                            model: win.shelf
+                            onActivated: win.openShelf()
+                        }
+
                         // A search or a filter with nothing in it.
                         Label {
                             anchors.centerIn: parent
@@ -1400,9 +1398,39 @@ ApplicationWindow {
                     }
                 }
 
-                // Searching the library, as a book is searched: / brings the bar
-                // up along the foot, the shelf narrows as words are typed, Enter
-                // opens the book chosen, Escape puts it away.
+                // On the shelf, with no title to say it, which books it holds when
+                // not every one: a tag in the corner, the bar a click away.
+                Rectangle {
+                    objectName: "shelfShowingTag"
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 16
+                    z: 2
+                    visible: parent.cased && backend.libraryFilter !== "all" && !shelfFindBar.visible && backend.library.length > 0
+                    implicitWidth: tagLabel.implicitWidth + 24
+                    implicitHeight: Math.round(win.uiSize * 2.2)
+                    radius: height / 2
+                    color: tagArea.containsMouse ? theme.accent : win.panel
+                    border.color: theme.accent
+                    Label {
+                        id: tagLabel
+                        anchors.centerIn: parent
+                        text: win.filterName(backend.libraryFilter) + "  " + win.number(win.shelf.length)
+                        color: tagArea.containsMouse ? theme.accentForeground : theme.accent
+                    }
+                    MouseArea {
+                        id: tagArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: { win.searchOpen = true; shelfSearch.forceActiveFocus() }
+                    }
+                }
+
+                // Searching the library, as a book is searched, and which books
+                // and in what order: / brings the bar up along the foot, the shelf
+                // narrows as words are typed or a filter is chosen, Enter opens
+                // the book chosen, Escape puts the bar away.
                 Rectangle {
                     id: shelfFindBar
                     objectName: "shelfFindBar"
@@ -1410,8 +1438,19 @@ ApplicationWindow {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: shelfFindRow.implicitHeight + 16
-                    visible: backend.library.length > 0 && (win.searchOpen || shelfSearch.text !== "")
+                    visible: backend.library.length > 0 && (win.searchOpen || shelfSearch.text !== "" || sortMenu.visible)
                     color: win.panel
+                    // Over the lowest shelf, it casts a little shadow up the books.
+                    Rectangle {
+                        anchors.bottom: parent.top
+                        width: parent.width
+                        height: 10
+                        visible: win.shelfView === bookshelf
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "transparent" }
+                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.3) }
+                        }
+                    }
 
                     RowLayout {
                         id: shelfFindRow
@@ -1423,17 +1462,21 @@ ApplicationWindow {
                         FindField {
                             id: shelfSearch
                             objectName: "shelfSearch"
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: 480
+                            Layout.preferredWidth: 300
+                            Layout.minimumWidth: 140
                             placeholder: qsTr("Search titles and authors")
-                            onActiveFocusChanged: if (!activeFocus && text === "") win.searchOpen = false
-                            Keys.onEscapePressed: { text = ""; win.searchOpen = false; library.forceActiveFocus() }
+                            Keys.onEscapePressed: win.closeShelfFind()
+                            // Tab and Shift+Tab step through the filters here as on the shelf.
+                            // Some keyboards send Shift+Tab as Tab with Shift held.
+                            Keys.onTabPressed: event => win.nextFilter(event.modifiers & Qt.ShiftModifier ? -1 : 1)
+                            Keys.onBacktabPressed: win.nextFilter(-1)
                             Keys.onDownPressed: library.forceActiveFocus()
                             Keys.onReturnPressed: { library.forceActiveFocus(); win.openShelf() }
                             Keys.onEnterPressed: { library.forceActiveFocus(); win.openShelf() }
                         }
                         Label {
                             objectName: "shelfFindStatus"
+                            Layout.maximumWidth: implicitWidth
                             Layout.fillWidth: true
                             color: win.muted
                             font.family: win.mono
@@ -1442,6 +1485,131 @@ ApplicationWindow {
                             text: shelfSearch.text.trim() === "" ? ""
                                 : win.shelf.length === 0 ? qsTr("No matches")
                                 : qsTr("%Ln books", "", win.shelf.length)
+                        }
+                        // The filters, as words: the one chosen in full ink, underlined,
+                        // with how many books it holds; the others quiet.
+                        Label {
+                            text: "·"
+                            color: win.muted
+                        }
+                        Row {
+                            spacing: Math.round(win.uiSize * 1.4)
+                            Repeater {
+                                model: ["all", "reading", "unread", "finished"].map(key => ({ key: key, label: win.filterName(key) }))
+                                delegate: Item {
+                                    id: chip
+                                    required property var modelData
+                                    readonly property bool chosen: backend.libraryFilter === modelData.key
+                                    Accessible.role: Accessible.RadioButton
+                                    Accessible.name: chip.modelData.label
+                                    Accessible.checked: chosen
+                                    Accessible.onPressAction: backend.libraryFilter = modelData.key
+                                    implicitWidth: chipLabel.implicitWidth
+                                    implicitHeight: Math.round(win.uiSize * 2.1)
+                                    Label {
+                                        id: chipLabel
+                                        anchors.centerIn: parent
+                                        text: chip.chosen && chip.modelData.key !== "all"
+                                              ? chip.modelData.label + "  " + win.number(win.countIn(chip.modelData.key))
+                                              : chip.modelData.label
+                                        color: chip.chosen || chipArea.containsMouse ? theme.foreground : win.muted
+                                    }
+                                    Rectangle {
+                                        anchors.left: chipLabel.left
+                                        anchors.right: chipLabel.right
+                                        anchors.top: chipLabel.bottom
+                                        anchors.topMargin: 3
+                                        height: 2
+                                        radius: 1
+                                        color: theme.accent
+                                        visible: chip.chosen
+                                    }
+                                    MouseArea {
+                                        id: chipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: backend.libraryFilter = chip.modelData.key
+                                    }
+                                }
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        // The order, as a menu that shows every choice; S still
+                        // steps through them, as ? says.
+                        Rectangle {
+                            id: sortButton
+                            objectName: "shelfOrder"
+                            implicitWidth: sortRow.implicitWidth + 20
+                            implicitHeight: Math.round(win.uiSize * 2.1)
+                            radius: Math.min(4, theme.radius)
+                            color: "transparent"
+                            Accessible.role: Accessible.ButtonMenu
+                            Accessible.name: qsTr("Sort by: %1").arg(win.sortName(backend.librarySort))
+                            Accessible.onPressAction: sortMenu.open()
+                            Row {
+                                id: sortRow
+                                anchors.centerIn: parent
+                                spacing: 8
+                                Label {
+                                    id: sortLabel
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: win.sortName(backend.librarySort)
+                                    color: sortArea.containsMouse || sortMenu.visible ? theme.foreground : win.muted
+                                }
+                                // A chevron, pointing at the menu above.
+                                Canvas {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 9
+                                    height: 5
+                                    readonly property color ink: win.muted
+                                    onInkChanged: requestPaint()
+                                    onPaint: {
+                                        const g = getContext("2d")
+                                        g.reset()
+                                        g.strokeStyle = ink
+                                        g.lineWidth = 1.5
+                                        g.lineCap = "round"
+                                        g.lineJoin = "round"
+                                        g.beginPath()
+                                        g.moveTo(1, height - 1)
+                                        g.lineTo(width / 2, 1)
+                                        g.lineTo(width - 1, height - 1)
+                                        g.stroke()
+                                    }
+                                }
+                            }
+                            MouseArea {
+                                id: sortArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: sortMenu.visible ? sortMenu.close() : sortMenu.open()
+                            }
+                            Menu {
+                                id: sortMenu
+                                objectName: "sortMenu"
+                                // At the window's foot, it opens upward.
+                                y: -height - 4
+                                x: parent.width - width
+                                background: Rectangle {
+                                    implicitWidth: 180
+                                    color: win.panel
+                                    border.color: win.edge
+                                    radius: theme.radius
+                                }
+                                Repeater {
+                                    model: ["recent", "title", "author", "progress"]
+                                    delegate: MenuItem {
+                                        required property string modelData
+                                        text: win.sortName(modelData)
+                                        checkable: true
+                                        checked: backend.librarySort === modelData
+                                        onTriggered: win.setSort(modelData)
+                                    }
+                                }
+                                onClosed: shelfSearch.forceActiveFocus()
+                            }
                         }
                     }
                 }
@@ -1483,6 +1651,7 @@ ApplicationWindow {
 
             // The reader: one section at a time, pages drawn or text laid out.
             Item {
+                id: readerPane
                 objectName: "reader"
 
                 // The page in view, on the window's color, so a turn can move
@@ -2210,6 +2379,14 @@ ApplicationWindow {
                 anchors.fill: parent
                 onClicked: backend.dismissError()
             }
+        }
+
+        BookOpening {
+            id: opening
+            objectName: "opening"
+            anchors.fill: parent
+            reader: readerPane
+            column: backend.paged ? 0 : prose.width + 64
         }
 
         // In the library, which has no footer, the same word sits where the

@@ -126,6 +126,9 @@ class Backend : public QObject {
     // "unread" or "finished" ones.
     Q_PROPERTY(QString libraryView READ libraryView WRITE setLibraryView NOTIFY settingsChanged)
     Q_PROPERTY(QString librarySort READ librarySort WRITE setLibrarySort NOTIFY settingsChanged)
+    // How a book's spine looks on the shelf: its cover's edge, a wash of
+    // its cover's colors, or plain cloth.
+    Q_PROPERTY(QString spineStyle READ spineStyle WRITE setSpineStyle NOTIFY settingsChanged)
     Q_PROPERTY(QString libraryFilter READ libraryFilter WRITE setLibraryFilter NOTIFY settingsChanged)
     // How a flowing book's text is set, for every book: "serif" or "sans";
     // "compact", "normal" or "relaxed" lines; a "narrow", "medium" or "wide"
@@ -234,7 +237,10 @@ public:
     static QStringList progressModes() { return {"chapter", "book", "page", "percent", "none"}; }
     static constexpr double defaultWordsPerMinute = 250;
     QString libraryView() const { return m_libraryView; }
-    void setLibraryView(const QString &view) { setChoice(&m_libraryView, view, {"grid", "list"}); }
+    void setLibraryView(const QString &view) { setChoice(&m_libraryView, view, {"grid", "list", "shelf", "display"}); }
+    static QStringList spineStyles() { return {"cover", "wash", "cloth"}; }
+    QString spineStyle() const { return m_spineStyle; }
+    void setSpineStyle(const QString &style) { setChoice(&m_spineStyle, style, spineStyles()); }
     QString librarySort() const { return m_librarySort; }
     void setLibrarySort(const QString &sort) { setChoice(&m_librarySort, sort, {"recent", "title", "author", "progress"}); }
     QString libraryFilter() const { return m_libraryFilter; }
@@ -459,7 +465,11 @@ private:
     mutable bool m_painting = false;
     // Covers, as small images in a cache, and the book whose cover is being made.
     QString m_coverDirectory;
-    QSet<QString> m_coverTried;
+    // Each book tried, with its file's size and time as they were then: a
+    // book still being written, as a download is, is tried again once the
+    // file has changed, and checked back on while it does.
+    QHash<QString, QString> m_coverTried;
+    QTimer m_coverRetry;
     bool m_coverBusy = false;
     QString coverFile(const QString &path) const;
     void fillCovers();
@@ -496,6 +506,7 @@ private:
     double m_wordsPerMinute = defaultWordsPerMinute;
     QString m_progressShows = "chapter";
     QString m_libraryView = "grid", m_librarySort = "recent", m_libraryFilter = "all";
+    QString m_spineStyle = "cover";
     // Seconds read on each day, by "2026-11-24".
     QMap<QString, double> m_readingDays;
     void setChoice(QString *setting, const QString &value, const QStringList &choices);

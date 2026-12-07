@@ -52,6 +52,8 @@
         <file alias="i18n/zh-CN.json">i18n/zh-CN.json</file>
         <file alias="i18n/zh-TW.json">i18n/zh-TW.json</file>
         <file alias="BookCover.qml">BookCover.qml</file>
+        <file alias="Bookshelf.qml">Bookshelf.qml</file>
+        <file alias="BookOpening.qml">BookOpening.qml</file>
         <file alias="BookPage.qml">BookPage.qml</file>
         <file alias="DialogBackground.qml">DialogBackground.qml</file>
         <file alias="DialogButton.qml">DialogButton.qml</file>

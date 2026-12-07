@@ -1,0 +1,555 @@
+import QtQuick
+import QtQuick.Controls
+
+// The library as a bookshelf: each book standing on a ledge, as thick as
+// its file is large, row after row, spine out or, as a shop shows them,
+// face out and a little turned. A click opens a book. Held, by the mouse
+// or Space, it comes half out and turns to show its cover, and goes back
+// when let go.
+Flickable {
+    id: shelf
+
+    // The books shown, as win.shelf gives them.
+    property var model: []
+    // Covers to the room, rather than spines.
+    property bool faceOut: false
+    // The case as wide as the window, whose edges are its sides, and as
+    // tall: so many shelves fill the view exactly, a board along its foot,
+    // and it scrolls a whole shelf at a time.
+    property bool fullBleed: false
+    // Something over the lowest shelf in view, the find bar: one shelf more
+    // to scroll, so the last books can come up from under it.
+    property bool footCovered: false
+    // The spines: "cover", the edge of each one's cover; "wash", its colors
+    // alone; "cloth", plain, in the theme's colors.
+    property string spineStyle: "cover"
+    property int currentIndex: 0
+    // The book held out to look at, or -1.
+    property int peeking: -1
+    readonly property int count: model.length
+    // The book chosen, looked up when wanted: a Repeater says nothing as it fills.
+    function currentBook(): Item { return count > 0 ? books.itemAt(Math.min(currentIndex, count - 1)) : null }
+    // Double-clicked: the window opens it.
+    signal activated()
+
+    clip: true
+    contentWidth: width
+    contentHeight: layout.used
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar {}
+
+    // The tallest a book would stand for the window's width; the rest are a
+    // little shorter, each its own height.
+    readonly property int naturalBook: Math.round(Math.max(170, Math.min(250, width / 4.4)))
+    // As many shelves as fit the view at about that height, stretched or
+    // pressed a little to fill it exactly.
+    readonly property int perView: fullBleed ? Math.max(1, Math.round(height / (naturalBook + 43))) : 0
+    readonly property real rowHeight: fullBleed && height > 0 ? height / perView
+                                                              : headroom + naturalBook - setBack + surface + edge
+    readonly property int bookHeight: Math.max(120, Math.round(rowHeight - (headroom - setBack + surface + edge)))
+    // The bookcase: its sides, the room above the tallest book, a board's top
+    // as seen from a little above, and its front edge.
+    readonly property int side: fullBleed ? 0 : 14
+    readonly property int headroom: 22
+    readonly property int surface: 14
+    readonly property int edge: 12
+    // The books stand this far back on the board's top.
+    readonly property int setBack: 5
+    // Where the first compartment starts, under the case's top board.
+    readonly property int caseTop: fullBleed ? 0 : 6 + edge
+    // Where a row's books stand.
+    function floorOf(row) { return caseTop + row * rowHeight + headroom + bookHeight }
+    // Books start a little in from the sides.
+    readonly property int inset: fullBleed ? 24 : side + 10
+    // How far a book is turned from spine on (0) to cover on (90): as it
+    // stands, and when held out.
+    readonly property real resting: faceOut ? 70 : 0
+    readonly property real turned: faceOut ? 90 : 52
+    function shown(w, h, angle) {
+        const a = angle * Math.PI / 180
+        return w * Math.cos(a) + h / 1.5 * Math.sin(a)
+    }
+
+    function hash(text) {
+        let h = 0
+        for (let i = 0; i < text.length; ++i)
+            h = (h * 31 + text.charCodeAt(i)) % 1000003
+        return h
+    }
+    // A thin book for a short file, a thick one for a long; a scanned PDF's
+    // megabytes count for less than an EPUB's, by the logarithm.
+    function spineWidth(book) {
+        const mb = (book.size || 0) / 1048576
+        return Math.round(Math.max(22, Math.min(58, 24 + 9 * Math.log2(1 + mb))))
+    }
+    function heightOf(book) {
+        return Math.round(bookHeight * (0.8 + 0.2 * (hash(book.title || "") % 100) / 100))
+    }
+
+    // Where each book stands: packed along a row until it's full, then the next.
+    readonly property var layout: {
+        const slots = []
+        let x = inset, row = 0
+        for (const book of model) {
+            const w = spineWidth(book), h = heightOf(book)
+            // The room it takes along the ledge, as it stands.
+            const span = faceOut ? Math.ceil(shown(w, h, resting)) + 16 : w + 2
+            if (x + span > width - inset && x > inset) {
+                ++row
+                x = inset
+            }
+            slots.push({ x: x, row: row, w: w, h: h, span: span })
+            x += span
+        }
+        // Every full row spread to the far side, the room left over shared
+        // between the books, as a shelf filled by hand is; the last row
+        // stands as it falls, from the start.
+        const gap = faceOut ? 16 : 2
+        for (let first = 0; first < slots.length;) {
+            let last = first
+            while (last + 1 < slots.length && slots[last + 1].row === slots[first].row)
+                ++last
+            if (slots[first].row < row && last > first) {
+                const spare = (width - inset) - (slots[last].x + slots[last].span - gap)
+                for (let i = first; i <= last; ++i)
+                    slots[i].x += Math.round(spare * (i - first) / (last - first))
+            }
+            first = last + 1
+        }
+        // Empty shelves below the books, down past the foot of the view, as a
+        // bookcase goes on below a window's edge; only the books scroll.
+        const used = model.length > 0 ? row + 1 : 0
+        if (fullBleed) {
+            const rows = Math.max(used + (footCovered ? 1 : 0), perView)
+            return { slots: slots, rows: rows, height: rows * rowHeight, used: rows * rowHeight }
+        }
+        const rows = Math.max(used, Math.ceil((height - caseTop) / rowHeight), 1)
+        return { slots: slots, rows: rows, height: caseTop + rows * rowHeight + 6,
+                 used: Math.max(height, caseTop + used * rowHeight + 6) }
+    }
+
+    // The arrows: along the shelf, or to the book above or below.
+    function move(key, rightToLeft) {
+        if (count === 0)
+            return
+        const slots = layout.slots
+        const at = Math.min(currentIndex, count - 1)
+        if (key === Qt.Key_Left || key === Qt.Key_Right) {
+            const forward = (key === Qt.Key_Right) !== rightToLeft
+            currentIndex = Math.max(0, Math.min(count - 1, at + (forward ? 1 : -1)))
+        } else {
+            const row = slots[at].row + (key === Qt.Key_Down ? 1 : -1)
+            const middle = slots[at].x + slots[at].w / 2
+            let best = -1
+            for (let i = 0; i < slots.length; ++i)
+                if (slots[i].row === row && (best < 0 || Math.abs(slots[i].x + slots[i].w / 2 - middle)
+                                                         < Math.abs(slots[best].x + slots[best].w / 2 - middle)))
+                    best = i
+            if (best >= 0)
+                currentIndex = best
+        }
+        positionViewAtIndex(currentIndex)
+    }
+    // As a ListView's: scroll just enough that the book's row shows whole.
+    function positionViewAtIndex(index) {
+        if (index < 0 || index >= count)
+            return
+        if (fullBleed) {
+            const row = layout.slots[index].row
+            const first = Math.round(scrollTarget() / rowHeight)
+            const seen = Math.max(1, perView - (footCovered ? 1 : 0))
+            if (row < first)
+                scrollToRow(row)
+            else if (row >= first + seen)
+                scrollToRow(row - seen + 1)
+            return
+        }
+        const rowTop = caseTop + layout.slots[index].row * rowHeight - edge
+        const rowBottom = rowTop + rowHeight + edge
+        const seen = height - bottomMargin
+        if (rowTop < contentY)
+            contentY = Math.max(0, rowTop)
+        else if (rowBottom > contentY + seen)
+            contentY = Math.min(Math.max(0, contentHeight + bottomMargin - height), rowBottom - seen)
+    }
+
+    // Scrolling a shelf at a time: the view always ends on a board.
+    readonly property int lastRow: Math.max(0, layout.rows - perView)
+    function scrollTarget() { return glide.running ? glide.to : contentY }
+    function scrollToRow(row) {
+        const to = Math.max(0, Math.min(lastRow, row)) * rowHeight
+        if (Math.abs(to - scrollTarget()) < 0.5 && !glide.running && Math.abs(contentY - to) < 0.5)
+            return
+        glide.stop()
+        glide.from = contentY
+        glide.to = to
+        glide.start()
+    }
+    NumberAnimation {
+        id: glide
+        target: shelf
+        property: "contentY"
+        duration: 260
+        easing.type: Easing.OutCubic
+    }
+    // Dragged or flicked: on to the shelf it was going toward.
+    property real dragFrom: 0
+    onMovementStarted: { glide.stop(); dragFrom = contentY }
+    onMovementEnded: {
+        if (!fullBleed)
+            return
+        const at = contentY / rowHeight
+        const moved = contentY - dragFrom
+        scrollToRow(Math.abs(moved) < rowHeight * 0.15 ? Math.round(at)
+                    : moved > 0 ? Math.ceil(at - 0.15) : Math.floor(at + 0.15))
+    }
+    // The wheel: a shelf a notch; a touchpad's glide settles on the nearest.
+    property real wheelHeld: 0
+    WheelHandler {
+        enabled: shelf.fullBleed
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: event => {
+            if (event.pixelDelta.y !== 0) {
+                glide.stop()
+                shelf.contentY = Math.max(0, Math.min(shelf.lastRow * shelf.rowHeight, shelf.contentY - event.pixelDelta.y))
+                shelf.wheelHeld = -event.pixelDelta.y
+                wheelRest.restart()
+            } else {
+                const notches = Math.trunc(event.angleDelta.y / 120) || Math.sign(event.angleDelta.y)
+                shelf.scrollToRow(Math.round(shelf.scrollTarget() / shelf.rowHeight) - notches)
+            }
+            event.accepted = true
+        }
+    }
+    Timer {
+        id: wheelRest
+        interval: 140
+        onTriggered: {
+            const at = shelf.contentY / shelf.rowHeight
+            shelf.scrollToRow(shelf.wheelHeld > 0 ? Math.ceil(at - 0.25) : Math.floor(at + 0.25))
+        }
+    }
+    // A new size or fewer books: back onto a shelf.
+    onRowHeightChanged: if (fullBleed) Qt.callLater(() => scrollToRow(Math.round(contentY / rowHeight)))
+    onLastRowChanged: if (fullBleed && contentY > lastRow * rowHeight) Qt.callLater(() => scrollToRow(lastRow))
+
+    // The bookcase, in the theme's colors: a wall a shade below the page,
+    // boards and sides in the panels' color.
+    readonly property color wall: Qt.tint(theme.background, Qt.rgba(0, 0, 0, 0.22))
+    readonly property color board: win.panel
+    readonly property color boardTop: Qt.tint(win.panel, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05))
+    readonly property color line: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.10)
+
+    Item {
+        id: bookcase
+        width: shelf.width
+        height: shelf.layout.height
+
+        // Each compartment: its back wall, shaded under the board above and
+        // beside the case's sides, then the board the books stand on.
+        Repeater {
+            model: shelf.layout.rows
+            delegate: Item {
+                required property int index
+                y: shelf.caseTop + index * shelf.rowHeight
+                width: bookcase.width
+                height: shelf.rowHeight
+
+                Rectangle {
+                    x: shelf.side
+                    width: parent.width - 2 * shelf.side
+                    height: shelf.headroom + shelf.bookHeight
+                    color: shelf.wall
+                    // Under the board above.
+                    Rectangle {
+                        width: parent.width
+                        height: 34
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.32) }
+                            GradientStop { position: 1; color: "transparent" }
+                        }
+                    }
+                    // Beside the sides.
+                    Rectangle {
+                        width: 22
+                        height: parent.height
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.25) }
+                            GradientStop { position: 1; color: "transparent" }
+                        }
+                    }
+                    Rectangle {
+                        anchors.right: parent.right
+                        width: 22
+                        height: parent.height
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: "transparent" }
+                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.25) }
+                        }
+                    }
+                }
+                // The board's top, from the wall forward: darker at the back,
+                // where the books stand and the light doesn't reach.
+                Rectangle {
+                    id: top
+                    x: shelf.side
+                    y: shelf.headroom + shelf.bookHeight - shelf.setBack
+                    width: parent.width - 2 * shelf.side
+                    height: shelf.surface
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Qt.tint(shelf.boardTop, Qt.rgba(0, 0, 0, 0.35)) }
+                        GradientStop { position: 0.45; color: shelf.boardTop }
+                        GradientStop { position: 1; color: shelf.boardTop }
+                    }
+                }
+                // Its front edge, lit along the top.
+                Rectangle {
+                    y: top.y + top.height
+                    width: parent.width
+                    height: shelf.edge
+                    color: shelf.board
+                    Rectangle { width: parent.width; height: 1; color: shelf.line }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.rgba(0, 0, 0, 0.25) }
+                }
+            }
+        }
+        // The top board, and the sides, the height of the case.
+        Rectangle {
+            visible: !shelf.fullBleed
+            y: 6
+            width: parent.width
+            height: shelf.edge
+            color: shelf.board
+            Rectangle { width: parent.width; height: 1; color: shelf.line }
+        }
+        Repeater {
+            model: shelf.fullBleed ? 0 : 2
+            delegate: Rectangle {
+                required property int index
+                x: index === 0 ? 0 : bookcase.width - width
+                y: 6
+                width: shelf.side
+                height: bookcase.height - 6
+                color: shelf.board
+                Rectangle {
+                    x: index === 0 ? parent.width - 1 : 0
+                    width: 1
+                    height: parent.height
+                    color: shelf.line
+                }
+            }
+        }
+    }
+
+    // The books by count, each reading its own entry: the library's list
+    // is new whenever a cover or a place is saved, and rebuilding every book
+    // then would lose a click pressed across it.
+    Repeater {
+        id: books
+        model: shelf.count
+        delegate: Item {
+            id: slot
+            required property int index
+            readonly property var modelData: shelf.model[index] || ({})
+            readonly property var place: shelf.layout.slots[index] || { x: 0, row: 0, w: 0, h: 0, span: 0 }
+            readonly property bool current: index === shelf.currentIndex
+            // The cover, as tall as the book and a book's shape.
+            readonly property real coverWidth: Math.round(place.h / 1.5)
+
+            x: win.rightToLeft ? shelf.width - place.x - place.span : place.x
+            y: shelf.floorOf(place.row) - place.h
+            width: place.span
+            height: place.h
+            readonly property bool held: index === shelf.peeking
+            z: held ? 3 : current ? 2 : hover.containsMouse ? 1 : 0
+            // Gone from the shelf while it's taken down and opened.
+            opacity: current && opening.running ? 0 : 1
+
+            Accessible.role: Accessible.ListItem
+            Accessible.name: win.bookDescription(modelData)
+            Accessible.selected: current
+            Accessible.onPressAction: { shelf.currentIndex = index; shelf.activated() }
+
+            // How far it's turned: as it stands, or held out to show its cover.
+            property real angle: held ? shelf.turned : shelf.resting
+            Behavior on angle { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+            readonly property real spineShown: place.w * Math.cos(angle * Math.PI / 180)
+            readonly property real coverShown: coverWidth * Math.sin(angle * Math.PI / 180)
+
+            // Its cover, square to the reader, where it stands now and how far
+            // it's turned: the opening takes the book up from just there.
+            function coverPlace(target) {
+                const at = box.mapToItem(target, front.x, front.y, front.width, front.height)
+                return { rect: Qt.rect(at.x, at.y, at.width, at.height), angle: 90 - angle }
+            }
+
+            // Spine and cover meet at the hinge, the corner nearest the eye;
+            // both turn away from it. Kept centred on the book's place.
+            Item {
+                id: box
+                // Kept inside the case, at a row's ends.
+                x: Math.max(4 - slot.x, Math.min(shelf.width - 4 - slot.x - width, (slot.width - width) / 2))
+                // Held out, chosen, or under the pointer: lifted a little more for
+                // each, the chosen one well up from its row, which is its only mark.
+                y: slot.held ? -14 : slot.current ? -12 : hover.containsMouse ? -4 : 0
+                Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                width: slot.spineShown + slot.coverShown
+                height: slot.height
+
+
+                Rectangle {
+                    id: spine
+                    x: slot.spineShown - width
+                    width: slot.place.w
+                    height: slot.height
+                    radius: Math.min(2, theme.radius)
+                    clip: true
+                    opacity: slot.modelData.exists === false ? 0.45 : 1
+                    color: Qt.tint(theme.background, Qt.rgba(hue.r, hue.g, hue.b, shelf.spineStyle === "cloth" ? 0.42 : 0.5))
+                    // Cloth is lettered and banded in gilt.
+                    readonly property color gilt: Qt.tint(theme.foreground, Qt.rgba(gold.r, gold.g, gold.b, 0.55))
+                    readonly property color gold: theme.colors.yellow || theme.accent
+                    antialiasing: true
+                    transform: Rotation {
+                        origin.x: spine.width
+                        origin.y: spine.height / 2
+                        axis { x: 0; y: 1; z: 0 }
+                        // Qt's positive turn brings the left edge nearer; the spine's goes back.
+                        angle: -slot.angle
+                    }
+                    // The same color as the cover the library draws for it.
+                    readonly property color hue: {
+                        const names = ["blue", "green", "magenta", "cyan", "red", "yellow"]
+                        return theme.colors[names[shelf.hash(slot.modelData.title || "") % names.length]] || theme.accent
+                    }
+
+                    // The cover's edge by the spine, as a printed jacket wraps
+                    // round; or its colors alone, as a wash: its picture, above
+                    // where a cover prints its title, shrunk to a few points and
+                    // drawn large, so the spine takes its colors and none of its
+                    // shapes. Darkened for the title to stand on. Cloth has none.
+                    readonly property bool washed: shelf.spineStyle === "wash"
+                    Image {
+                        id: edgeArt
+                        anchors.fill: parent
+                        source: shelf.spineStyle === "cover" ? slot.modelData.cover || "" : ""
+                        fillMode: Image.PreserveAspectCrop
+                        horizontalAlignment: Image.AlignLeft
+                        sourceSize.height: 320
+                        asynchronous: true
+                        cache: true
+                        visible: status === Image.Ready
+                    }
+                    Image {
+                        id: washArt
+                        width: parent.width
+                        height: Math.round(parent.height / 0.6)
+                        source: spine.washed ? slot.modelData.cover || "" : ""
+                        fillMode: Image.Stretch
+                        sourceSize.width: 10
+                        smooth: true
+                        asynchronous: true
+                        cache: true
+                        visible: status === Image.Ready
+                    }
+                    // Either, as the title and bands go by.
+                    readonly property bool hasArt: edgeArt.visible || washArt.visible
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: spine.hasArt
+                        color: Qt.rgba(0, 0, 0, spine.washed ? 0.34 : 0.42)
+                    }
+                    // Rounded, as a spine is: darker at its edges.
+                    Rectangle {
+                        anchors.fill: parent
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.38) }
+                            GradientStop { position: 0.22; color: Qt.rgba(1, 1, 1, 0.07) }
+                            GradientStop { position: 0.55; color: "transparent" }
+                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.42) }
+                        }
+                    }
+                    // Bands across the head and foot, as a bound book has.
+                    Repeater {
+                        model: [0.07, 0.11, 0.89, 0.93]
+                        delegate: Rectangle {
+                            required property real modelData
+                            y: Math.round(spine.height * modelData)
+                            width: spine.width
+                            height: 1
+                            color: shelf.spineStyle === "cloth" ? Qt.rgba(spine.gilt.r, spine.gilt.g, spine.gilt.b, 0.6)
+                                 : spine.hasArt ? Qt.rgba(1, 1, 1, 0.3) : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.3)
+                        }
+                    }
+                    // The title, down the spine.
+                    Label {
+                        anchors.centerIn: parent
+                        width: spine.height * 0.7
+                        rotation: 90
+                        horizontalAlignment: Text.AlignHCenter
+                        text: slot.modelData.title || ""
+                        font.family: "Noto Serif"
+                        font.bold: true
+                        font.pixelSize: Math.round(Math.max(10, Math.min(15, spine.width * 0.42)))
+                        elide: Text.ElideRight
+                        color: shelf.spineStyle === "cloth" ? spine.gilt : spine.hasArt ? "#f4f1ea" : theme.foreground
+                    }
+                    // Finished: a dot at the foot, in the accent.
+                    Rectangle {
+                        visible: slot.modelData.finished === true
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: Math.round(spine.height * 0.955) - height / 2
+                        width: Math.max(6, Math.round(spine.width * 0.22))
+                        height: width
+                        radius: width / 2
+                        color: theme.accent
+                    }
+                }
+
+                // The front cover, edge on until the book turns.
+                BookCover {
+                    id: front
+                    x: slot.spineShown
+                    width: slot.coverWidth
+                    height: slot.height
+                    visible: slot.angle > 1
+                    book: slot.modelData
+                    transform: Rotation {
+                        origin.x: 0
+                        origin.y: front.height / 2
+                        axis { x: 0; y: 1; z: 0 }
+                        angle: 90 - slot.angle
+                    }
+                }
+            }
+
+            // Begun but not finished: a ribbon out of the top, where it was left.
+            Rectangle {
+                visible: slot.modelData.started === true && slot.modelData.finished !== true
+                opacity: 1 - slot.angle / 20
+                x: box.x + Math.round(slot.place.w * 0.62)
+                y: box.y - 9
+                width: Math.max(4, Math.round(slot.place.w * 0.16))
+                height: 12
+                color: theme.accent
+            }
+
+            // A click opens the book; held, it comes out to be looked at, and
+            // goes back when let go. A held press is no click.
+            MouseArea {
+                id: hover
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                pressAndHoldInterval: 300
+                onClicked: { shelf.currentIndex = slot.index; shelf.activated() }
+                onPressAndHold: { shelf.currentIndex = slot.index; shelf.peeking = slot.index }
+                onReleased: if (shelf.peeking === slot.index) shelf.peeking = -1
+                onCanceled: if (shelf.peeking === slot.index) shelf.peeking = -1
+            }
+        }
+    }
+}

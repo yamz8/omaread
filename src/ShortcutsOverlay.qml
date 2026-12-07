@@ -46,7 +46,8 @@ Popup {
         { title: qsTr("Library"), keys: [
             { keys: "O", action: qsTr("Open a book or document") },
             { keys: "Enter  Delete", action: qsTr("Open or forget a book in the library") },
-            { keys: "S  Tab  /  V", action: qsTr("Library: covers or a list, the order, which books, search") },
+            { keys: "S  Tab  /  V", action: qsTr("Library: the order, which books, search, and covers, a list or a shelf") },
+            { keys: "L", action: qsTr("Shelf: how the spines look") },
             { keys: "M", action: qsTr("Library: mark a book finished, or not") },
             { keys: "Esc", action: qsTr("Back to the library") },
             { keys: "?  Q", action: qsTr("Show or hide the shortcuts; quit") } ] }
