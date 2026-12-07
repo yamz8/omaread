@@ -423,6 +423,11 @@ private:
         // The cover's own color, as "#rrggbb", and the cover file it was
         // taken from: a new cover has its color found again.
         QString tone, toneOf;
+        // The series it's a volume of and which volume, and the file as it
+        // was when they were read: a changed file is read for them again.
+        QString series;
+        double seriesIndex = 0;
+        QString seriesOf;
     };
     struct Loaded {
         std::shared_ptr<Book> book;
@@ -481,6 +486,9 @@ private:
     QSet<QString> m_toneTried;
     bool m_toneBusy = false;
     void fillTones();
+    // Each EPUB's series, read in the background from its package alone.
+    bool m_seriesBusy = false;
+    void fillSeries();
     void saveCover(const std::shared_ptr<Book> &book);
     // Watched folders.
     QStringList m_folders;

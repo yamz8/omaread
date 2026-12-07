@@ -43,8 +43,10 @@ struct Entry {
     QByteArray data;
 };
 
-// Every regular file in a ZIP, RAR, 7z or tar archive, in archive order.
-bool readArchive(const QString &path, QList<Entry> *entries, Book::Error *error) {
+// Every regular file in a ZIP, RAR, 7z or tar archive, in archive order; or
+// only those wanted, the rest passed over unread.
+bool readArchive(const QString &path, QList<Entry> *entries, Book::Error *error,
+                 const std::function<bool(const QString &)> &wanted = {}) {
     archive *a = archive_read_new();
     archive_read_support_filter_all(a);
     archive_read_support_format_all(a);
@@ -66,6 +68,8 @@ bool readArchive(const QString &path, QList<Entry> *entries, Book::Error *error)
         }
         const char *utf8 = archive_entry_pathname_utf8(entry);
         Entry file{utf8 ? QString::fromUtf8(utf8) : QString::fromLocal8Bit(archive_entry_pathname(entry)), {}};
+        if (wanted && !wanted(file.name))
+            continue;
         if (size > 0)
             file.data.reserve(size);
         char buffer[1 << 16];
@@ -644,6 +648,73 @@ bool Book::loadPdf(Error *error, const QString &password) {
     return true;
 }
 
+// The series an EPUB's package names it a volume of, and which: EPUB 3's
+// collection of type "series" (a "set" is a list it's on, as "100 best
+// novels", not a series), or Calibre's own. Its place may be a fraction.
+void Book::readSeries(const QByteArray &opf, QString *series, double *index) {
+    QHash<QString, QString> names, types, positions;
+    QString calibreSeries, calibreIndex;
+    QXmlStreamReader xml(xmlEntities(opf));
+    while (!xml.atEnd()) {
+        if (xml.readNext() != QXmlStreamReader::StartElement || xml.name() != u"meta")
+            continue;
+        const auto attributes = xml.attributes();
+        const QString property = attributes.value("property").toString();
+        const QString name = attributes.value("name").toString();
+        if (name == u"calibre:series")
+            calibreSeries = attributes.value("content").toString().simplified();
+        else if (name == u"calibre:series_index")
+            calibreIndex = attributes.value("content").toString();
+        else if (property == u"belongs-to-collection")
+            names.insert(attributes.value("id").toString(),
+                         xml.readElementText(QXmlStreamReader::IncludeChildElements).simplified());
+        else if (property == u"collection-type" || property == u"group-position") {
+            const QString refines = attributes.value("refines").toString().mid(1);
+            (property == u"collection-type" ? types : positions)
+                .insert(refines, xml.readElementText(QXmlStreamReader::IncludeChildElements).trimmed());
+        }
+    }
+    // The first named a series, in the package's own order.
+    QXmlStreamReader order(xmlEntities(opf));
+    while (!order.atEnd()) {
+        if (order.readNext() != QXmlStreamReader::StartElement || order.name() != u"meta"
+            || order.attributes().value("property") != u"belongs-to-collection")
+            continue;
+        const QString id = order.attributes().value("id").toString();
+        if (types.value(id) == u"series" && !names.value(id).isEmpty()) {
+            *series = names.value(id);
+            *index = positions.value(id).toDouble();
+            return;
+        }
+    }
+    if (!calibreSeries.isEmpty()) {
+        *series = calibreSeries;
+        *index = calibreIndex.toDouble();
+    }
+}
+
+bool Book::readSeries(const QString &path, QString *series, double *index) {
+    QList<Entry> entries;
+    Error error = Error::None;
+    if (!readArchive(path, &entries, &error, [](const QString &name) {
+            return name == u"META-INF/container.xml" || name.endsWith(u".opf", Qt::CaseInsensitive);
+        }))
+        return false;
+    QHash<QString, QByteArray> files;
+    for (Entry &entry : entries)
+        files.insert(entry.name, std::move(entry.data));
+    QXmlStreamReader container(files.value("META-INF/container.xml"));
+    while (!container.atEnd())
+        if (container.readNext() == QXmlStreamReader::StartElement && container.name() == u"rootfile") {
+            const QByteArray opf = files.value(container.attributes().value("full-path").toString());
+            if (opf.isEmpty())
+                return false;
+            readSeries(opf, series, index);
+            return true;
+        }
+    return false;
+}
+
 bool Book::loadEpub(Error *error) {
     QList<Entry> entries;
     if (!readArchive(path, &entries, error))
@@ -668,6 +739,7 @@ bool Book::loadEpub(Error *error) {
     QHash<QString, Item> manifest;
     QStringList spine;
     QString ncxId, coverId;
+    readSeries(files.value(opfPath), &series, &seriesIndex);
     QXmlStreamReader opf(xmlEntities(files.value(opfPath)));
     while (!opf.atEnd()) {
         if (opf.readNext() != QXmlStreamReader::StartElement)

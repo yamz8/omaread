@@ -393,8 +393,11 @@ ApplicationWindow {
         const books = backend.library.filter(b => inFilter(b, backend.libraryFilter)
             && (words === "" || b.title.toLowerCase().includes(words) || (b.author || "").toLowerCase().includes(words)))
         const sort = backend.librarySort
-        return books.sort((a, b) => sort === "title" ? collator(a.title, b.title)
-                                  : sort === "author" ? collator(a.author || "￿", b.author || "￿") || collator(a.title, b.title)
+        // A series stands together, in its order, where its name would.
+        const bySeries = (a, b) => collator(a.series || a.title, b.series || b.title)
+                                   || (a.seriesIndex || 0) - (b.seriesIndex || 0) || collator(a.title, b.title)
+        return books.sort((a, b) => sort === "title" ? bySeries(a, b)
+                                  : sort === "author" ? collator(a.author || "￿", b.author || "￿") || bySeries(a, b)
                                   : sort === "progress" ? b.progress - a.progress
                                   : b.recent - a.recent)
     }

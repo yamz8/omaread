@@ -88,6 +88,9 @@ public:
     QString path;
     QString title;
     QString author;
+    // The series it's a volume of, and which volume: none for most books.
+    QString series;
+    double seriesIndex = 0;
     QList<TocEntry> toc;
     // The width over height of every section: pages for a paged book, and 0
     // for a flowing one.
@@ -136,6 +139,10 @@ public:
     // A title from a file's name, for a book that names none itself:
     // "the_night-ferry" reads "The Night Ferry".
     static QString titleFromFileName(const QString &path);
+    // An EPUB's series and its place in it, from its package alone, without
+    // reading the rest of the book; false if it couldn't be read.
+    static bool readSeries(const QString &path, QString *series, double *index);
+    static void readSeries(const QByteArray &opf, QString *series, double *index);
 
     // The words read once the given place is reached, and all there are.
     qint64 wordsBefore(int section, double position) const;

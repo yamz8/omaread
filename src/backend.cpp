@@ -147,7 +147,9 @@ void Backend::readState() {
                     book.value("finished").toBool(), qint64(book.value("finishedAt").toDouble()),
                     book.value("rightToLeft").toInt(-1),
                     qint64(book.value("added").toDouble()), book.value("hidden").toBool(),
-                    book.value("tone").toString(), book.value("toneOf").toString()};
+                    book.value("tone").toString(), book.value("toneOf").toString(),
+                    book.value("series").toString(), book.value("seriesIndex").toDouble(),
+                    book.value("seriesOf").toString()};
         for (const QJsonValue &mark : book.value("highlights").toArray()) {
             const QJsonObject m = mark.toObject();
             Highlight h{m.value("section").toInt(), m.value("start").toInt(), m.value("end").toInt(),
@@ -182,6 +184,8 @@ void Backend::save() {
                                  {"added", double(entry.added)}, {"hidden", entry.hidden},
                                  {"rightToLeft", entry.rightToLeft}, {"finishedAt", double(entry.finishedAt)},
                                  {"tone", entry.tone}, {"toneOf", entry.toneOf},
+                                 {"series", entry.series}, {"seriesIndex", entry.seriesIndex},
+                                 {"seriesOf", entry.seriesOf},
                                  {"highlights", [&] {
                                       QJsonArray marks;
                                       for (const Highlight &h : entry.highlights)
@@ -234,6 +238,22 @@ void Backend::scheduleSave() {
 }
 
 QVariantList Backend::library() const {
+    // A series is bound alike: in the color of the first of its volumes here
+    // whose cover has one, whatever is filtered out of sight.
+    // Only two volumes or more make a set: a lone one stands as any book.
+    QHash<QString, std::pair<double, QString>> seriesTone;
+    QHash<QString, int> volumes;
+    for (const Entry &entry : m_library)
+        if (!entry.hidden && !entry.series.isEmpty())
+            ++volumes[entry.series];
+    for (const Entry &entry : m_library) {
+        if (entry.hidden || entry.series.isEmpty() || entry.toneOf != QFileInfo(coverFile(entry.path)).fileName()
+            || entry.tone.isEmpty())
+            continue;
+        const auto it = seriesTone.constFind(entry.series);
+        if (it == seriesTone.cend() || entry.seriesIndex < it->first)
+            seriesTone.insert(entry.series, {entry.seriesIndex, entry.tone});
+    }
     QVariantList list;
     for (const Entry &entry : m_library) {
         if (entry.hidden)
@@ -262,6 +282,10 @@ QVariantList Backend::library() const {
                             // Most recently opened, or for one never opened, arrived.
                             {"recent", double(entry.opened > 0 ? entry.opened : entry.added)},
                             // The cover's own color, for a spine drawn without its picture.
+                            // The series it's a volume of, which volume, and the set's color.
+                            {"series", volumes.value(entry.series) > 1 ? entry.series : QString()},
+                            {"seriesIndex", volumes.value(entry.series) > 1 ? entry.seriesIndex : 0.0},
+                            {"seriesTone", seriesTone.value(entry.series).second},
                             {"tone", entry.toneOf == QFileInfo(coverFile(entry.path)).fileName() ? entry.tone : QString()},
                             {"cover", QFileInfo::exists(coverFile(entry.path))
                                           ? QUrl::fromLocalFile(coverFile(entry.path)).toString() : QString()}};
@@ -825,6 +849,7 @@ void Backend::fillCovers() {
                 break;
             }
         fillTones();
+        fillSeries();
         return;
     }
     const QString path = it->path, file = coverFile(path), directory = m_coverDirectory;
@@ -951,6 +976,45 @@ void Backend::fillTones() {
             const QImage image(file);
             const QColor tone = image.isNull() ? QColor() : coverTone(image);
             found.append({path, file, tone.isValid() ? tone.name() : QString()});
+        }
+        return found;
+    }));
+}
+
+// Every EPUB's series, read once for each version of its file.
+void Backend::fillSeries() {
+    if (m_seriesBusy)
+        return;
+    QList<std::pair<QString, QString>> wanted;
+    for (const Entry &entry : std::as_const(m_library))
+        if (entry.path.endsWith(".epub", Qt::CaseInsensitive) && QFileInfo::exists(entry.path)
+            && entry.seriesOf != fileStamp(entry.path))
+            wanted.append({entry.path, fileStamp(entry.path)});
+    if (wanted.isEmpty())
+        return;
+    m_seriesBusy = true;
+    using Found = QList<std::tuple<QString, QString, QString, double>>;
+    auto *watcher = new QFutureWatcher<Found>(this);
+    connect(watcher, &QFutureWatcher<Found>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        m_seriesBusy = false;
+        for (const auto &[path, stamp, series, index] : watcher->result())
+            for (Entry &entry : m_library)
+                if (entry.path == path) {
+                    entry.series = series;
+                    entry.seriesIndex = index;
+                    entry.seriesOf = stamp;
+                }
+        scheduleSave();
+        emit libraryChanged();
+    });
+    watcher->setFuture(QtConcurrent::run([wanted] {
+        Found found;
+        for (const auto &[path, stamp] : wanted) {
+            QString series;
+            double index = 0;
+            Book::readSeries(path, &series, &index);
+            found.append({path, stamp, series, index});
         }
         return found;
     }));

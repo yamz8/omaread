@@ -636,6 +636,41 @@ private slots:
         QCOMPARE(book->toc[1].depth, 1);
     }
 
+    // A series is its own collection type; the "100 best" lists a book is on
+    // are sets, listed first here, and not its series. Calibre's is read too.
+    void epubKnowsItsSeries() {
+        const QByteArray head = "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata>";
+        const QByteArray tail = "</metadata></package>";
+        QString series;
+        double index = 0;
+        Book::readSeries(head + "<meta property=\"group-position\" refines=\"#c2\">5</meta>"
+                         "<meta id=\"c1\" property=\"belongs-to-collection\">The Hundred Best Novels</meta>"
+                         "<meta property=\"collection-type\" refines=\"#c1\">set</meta>"
+                         "<meta property=\"group-position\" refines=\"#c1\">44</meta>"
+                         "<meta id=\"c2\" property=\"belongs-to-collection\">Sherlock Holmes</meta>"
+                         "<meta property=\"collection-type\" refines=\"#c2\">series</meta>" + tail,
+                         &series, &index);
+        QCOMPARE(series, QString("Sherlock Holmes"));
+        QCOMPARE(index, 5.0);
+
+        series.clear(), index = 0;
+        Book::readSeries(head + "<meta name=\"calibre:series\" content=\"Oz\"/>"
+                         "<meta name=\"calibre:series_index\" content=\"2.5\"/>" + tail, &series, &index);
+        QCOMPARE(series, QString("Oz"));
+        QCOMPARE(index, 2.5);
+
+        series.clear(), index = 0;
+        Book::readSeries(head + "<meta id=\"c1\" property=\"belongs-to-collection\">A List</meta>"
+                         "<meta property=\"collection-type\" refines=\"#c1\">set</meta>" + tail, &series, &index);
+        QVERIFY(series.isEmpty());
+
+        // From the file, reading only its package.
+        QTemporaryDir dir;
+        QString none = "unset";
+        QVERIFY(Book::readSeries(writeEpub(dir.path()), &none, &index));
+        QCOMPARE(none, QString("unset"));
+    }
+
     void pdfDrawsItsPages() {
         QTemporaryDir dir;
         Book::Error error;

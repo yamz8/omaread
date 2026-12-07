@@ -86,8 +86,9 @@ Flickable {
         const mb = (book.size || 0) / 1048576
         return Math.round(Math.max(22, Math.min(58, 24 + 9 * Math.log2(1 + mb))))
     }
+    // A series stands at one height, as a set is bound.
     function heightOf(book) {
-        return Math.round(bookHeight * (0.8 + 0.2 * (hash(book.title || "") % 100) / 100))
+        return Math.round(bookHeight * (0.8 + 0.2 * (hash(book.series || book.title || "") % 100) / 100))
     }
 
     // Where each book stands: packed along a row until it's full, then the next.
@@ -522,7 +523,7 @@ Flickable {
                     radius: Math.min(2, theme.radius)
                     clip: true
                     opacity: slot.modelData.exists === false ? 0.45 : 1
-                    color: shelf.spineStyle === "cloth" && slot.modelData.tone ? cloth
+                    color: shelf.spineStyle === "cloth" && (slot.modelData.seriesTone || slot.modelData.tone) ? cloth
                            : Qt.tint(theme.background, Qt.rgba(hue.r, hue.g, hue.b, shelf.spineStyle === "cloth" ? 0.42 : 0.5))
                     // Cloth dyed the cover's color, as a binder would match a
                     // jacket: deeper and richer than the print, as bookcloth is.
@@ -541,10 +542,12 @@ Flickable {
                     }
                     // The cover's own color; for a book without one, the same
                     // color as the cover the library draws for it.
-                    readonly property color hue: slot.modelData.tone ? slot.modelData.tone : drawnHue
+                    // A series' volumes all take its first volume's.
+                    readonly property color hue: slot.modelData.seriesTone ? slot.modelData.seriesTone
+                                               : slot.modelData.tone ? slot.modelData.tone : drawnHue
                     readonly property color drawnHue: {
                         const names = ["blue", "green", "magenta", "cyan", "red", "yellow"]
-                        return theme.colors[names[shelf.hash(slot.modelData.title || "") % names.length]] || theme.accent
+                        return theme.colors[names[shelf.hash(slot.modelData.series || slot.modelData.title || "") % names.length]] || theme.accent
                     }
 
                     // The cover's edge by the spine, as a printed jacket wraps
@@ -627,7 +630,10 @@ Flickable {
                     // How the title is set, chosen by the title as the color is,
                     // so a row is many books, not one book many times: bold, as
                     // most are; in a book weight; or, when short, in small capitals.
-                    readonly property int face: shelf.hash((slot.modelData.title || "") + "·") % 3
+                    // A series' volumes are all set alike, in the book weight:
+                    // its narrowest, so the longest title of the set still goes.
+                    readonly property bool inSet: (slot.modelData.series || "") !== ""
+                    readonly property int face: inSet ? 1 : shelf.hash((slot.modelData.title || "") + "·") % 3
                     readonly property string titleText: slot.modelData.title || ""
                     readonly property bool smallCaps: face === 2 && titleText.length <= 18
                     readonly property int titleSize: Math.round(Math.max(10, Math.min(15, spine.width * 0.42)))
@@ -653,7 +659,9 @@ Flickable {
                     // The name whole, or not at all; and no more than a fifth of
                     // the spine.
                     readonly property real authorLength: Math.ceil(authorWidth.advanceWidth) + 4
-                    readonly property bool withAuthor: surname.length > 1 && spine.width >= 24
+                    // Not on a series' volumes: standing together, a set says
+                    // whose it is without each of them saying it again.
+                    readonly property bool withAuthor: !inSet && surname.length > 1 && spine.width >= 24
                         && authorLength <= spine.height * 0.2
                         && titleWidth.advanceWidth <= (length - authorLength - 8) * (lines > 1 ? 1.7 : 1)
                     readonly property color ink: shelf.spineStyle === "cloth" ? spine.gilt : spine.hasArt ? "#f4f1ea" : theme.foreground
