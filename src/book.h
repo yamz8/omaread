@@ -153,6 +153,9 @@ public:
 
     bool paged() const { return kind == Kind::Pdf || kind == Kind::Comic; }
     int sectionCount() const { return paged() ? int(aspects.size()) : int(sections.size()); }
+    // How long it is, in words: a paged book's pages counted as a page of
+    // print holds, so a comic and a novel stand by their size as books.
+    qint64 length() const { return paged() ? qint64(aspects.size()) * 250 : totalWords(); }
     QString kindName() const;
 
     // The section a link inside the book leads to, or -1, and the place in it.

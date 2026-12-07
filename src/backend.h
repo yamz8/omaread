@@ -428,6 +428,9 @@ private:
         QString series;
         double seriesIndex = 0;
         QString seriesOf;
+        // How long it is, in words, and the file as it was when counted.
+        qint64 length = 0;
+        QString lengthOf;
     };
     struct Loaded {
         std::shared_ptr<Book> book;
@@ -489,6 +492,10 @@ private:
     // Each EPUB's series, read in the background from its package alone.
     bool m_seriesBusy = false;
     void fillSeries();
+    // Each book's length, counted in the background, a book at a time.
+    bool m_lengthBusy = false;
+    QSet<QString> m_lengthTried;
+    void fillLengths();
     void saveCover(const std::shared_ptr<Book> &book);
     // Watched folders.
     QStringList m_folders;

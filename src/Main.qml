@@ -1389,16 +1389,22 @@ ApplicationWindow {
                             onActivated: win.openShelf()
                         }
 
-                        // A search or a filter with nothing in it.
+                        // A search or a filter with nothing in it: on the shelf, on
+                        // the wall where its books would stand, clear of the boards.
                         Label {
-                            anchors.centerIn: parent
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: bookshelf.visible ? Math.round(bookshelf.floorOf(0) - bookshelf.bookHeight / 2 - height / 2)
+                                                 : Math.round((parent.height - height) / 2)
                             width: Math.min(parent.width - 48, 420)
                             visible: win.shelf.length === 0
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             color: win.muted
                             text: shelfSearch.text.trim() !== "" ? qsTr("No books match “%1”.").arg(shelfSearch.text.trim())
-                                                                 : qsTr("No books here yet.")
+                                 : backend.libraryFilter === "reading" ? qsTr("Nothing you're reading just now.")
+                                 : backend.libraryFilter === "unread" ? qsTr("Every book here has been started.")
+                                 : backend.libraryFilter === "finished" ? qsTr("No books finished yet.")
+                                 : qsTr("No books here yet.")
                         }
                     }
                 }
@@ -1480,6 +1486,7 @@ ApplicationWindow {
                             Keys.onEnterPressed: { library.forceActiveFocus(); win.openShelf() }
                         }
                         Label {
+                            id: shelfFindStatus
                             objectName: "shelfFindStatus"
                             Layout.maximumWidth: implicitWidth
                             Layout.fillWidth: true
@@ -1494,6 +1501,7 @@ ApplicationWindow {
                         // The filters, as words: the one chosen in full ink, underlined,
                         // with how many books it holds; the others quiet.
                         Label {
+                            visible: shelfFindStatus.text !== ""
                             text: "·"
                             color: win.muted
                         }

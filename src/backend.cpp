@@ -149,7 +149,8 @@ void Backend::readState() {
                     qint64(book.value("added").toDouble()), book.value("hidden").toBool(),
                     book.value("tone").toString(), book.value("toneOf").toString(),
                     book.value("series").toString(), book.value("seriesIndex").toDouble(),
-                    book.value("seriesOf").toString()};
+                    book.value("seriesOf").toString(), qint64(book.value("length").toDouble()),
+                    book.value("lengthOf").toString()};
         for (const QJsonValue &mark : book.value("highlights").toArray()) {
             const QJsonObject m = mark.toObject();
             Highlight h{m.value("section").toInt(), m.value("start").toInt(), m.value("end").toInt(),
@@ -186,6 +187,7 @@ void Backend::save() {
                                  {"tone", entry.tone}, {"toneOf", entry.toneOf},
                                  {"series", entry.series}, {"seriesIndex", entry.seriesIndex},
                                  {"seriesOf", entry.seriesOf},
+                                 {"length", double(entry.length)}, {"lengthOf", entry.lengthOf},
                                  {"highlights", [&] {
                                       QJsonArray marks;
                                       for (const Highlight &h : entry.highlights)
@@ -292,6 +294,8 @@ QVariantList Backend::library() const {
                             {"series", volumes.value(entry.series) > 1 ? entry.series : QString()},
                             {"seriesIndex", volumes.value(entry.series) > 1 ? entry.seriesIndex : 0.0},
                             {"seriesTone", seriesTone.value(entry.series).second},
+                            // How long it is, in words; 0 until counted.
+                            {"length", entry.lengthOf == fileStamp(entry.path) ? double(entry.length) : 0.0},
                             {"tone", entry.toneOf == QFileInfo(coverFile(entry.path)).fileName() ? entry.tone : QString()},
                             {"cover", QFileInfo::exists(coverFile(entry.path))
                                           ? QUrl::fromLocalFile(coverFile(entry.path)).toString() : QString()}};
@@ -718,6 +722,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     QString tone, toneOf;
     const auto it = std::find_if(m_library.begin(), m_library.end(),
                                  [&](const Entry &entry) { return entry.path == m_book->path; });
+    // Its length as the open book counts it.
     if (it != m_library.end()) {
         m_section = std::clamp(it->section, 0, m_book->sectionCount() - 1);
         m_position = it->position;
@@ -735,7 +740,8 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
                             m_book->sectionCount(), m_position, QDateTime::currentMSecsSinceEpoch(), progress(),
                             bookmarks, highlights, finished, finishedAt, rightToLeft, added, false, tone, toneOf,
                             // Its series as the book just read says, for this version of its file.
-                            m_book->series, m_book->seriesIndex, fileStamp(m_book->path)});
+                            m_book->series, m_book->seriesIndex, fileStamp(m_book->path),
+                            m_book->length(), fileStamp(m_book->path)});
     // Enough to find any recent book again without the list becoming an
     // archive; books in a watched folder stay whatever their age.
     int opened = 0;
@@ -856,6 +862,7 @@ void Backend::fillCovers() {
             }
         fillTones();
         fillSeries();
+        fillLengths();
         return;
     }
     const QString path = it->path, file = coverFile(path), directory = m_coverDirectory;
@@ -984,6 +991,42 @@ void Backend::fillTones() {
             found.append({path, file, tone.isValid() ? tone.name() : QString()});
         }
         return found;
+    }));
+}
+
+// Every book's length, counted once for each version of its file: a book
+// at a time, as reading one whole is the work of a moment or two.
+void Backend::fillLengths() {
+    if (m_lengthBusy)
+        return;
+    const auto it = std::find_if(m_library.cbegin(), m_library.cend(), [&](const Entry &entry) {
+        return !entry.hidden && QFileInfo::exists(entry.path) && entry.lengthOf != fileStamp(entry.path)
+               && !m_lengthTried.contains(entry.path + '|' + fileStamp(entry.path));
+    });
+    if (it == m_library.cend())
+        return;
+    const QString path = it->path, stamp = fileStamp(path);
+    m_lengthTried.insert(path + '|' + stamp);
+    m_lengthBusy = true;
+    auto *watcher = new QFutureWatcher<qint64>(this);
+    connect(watcher, &QFutureWatcher<qint64>::finished, this, [this, watcher, path, stamp] {
+        watcher->deleteLater();
+        m_lengthBusy = false;
+        const qint64 length = watcher->result();
+        if (length > 0)
+            for (Entry &entry : m_library)
+                if (entry.path == path && fileStamp(path) == stamp) {
+                    entry.length = length;
+                    entry.lengthOf = stamp;
+                    scheduleSave();
+                    emit libraryChanged();
+                }
+        fillLengths();
+    });
+    watcher->setFuture(QtConcurrent::run([path] {
+        Book::Error error = Book::Error::None;
+        const auto book = Book::load(path, 0, &error);
+        return book ? book->length() : qint64(0);
     }));
 }
 
