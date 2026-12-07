@@ -897,8 +897,12 @@ void Backend::saveCover(const std::shared_ptr<Book> &book) {
 void Backend::fillCovers() {
     if (m_coverBusy)
         return;
+    // A book without its cover, or one never read for its title and the
+    // rest: its cover may be here from before, from a library since begun
+    // again, and its title still only its file's name.
     const auto it = std::find_if(m_library.begin(), m_library.end(), [&](const Entry &entry) {
-        return !entry.hidden && QFileInfo::exists(entry.path) && !QFileInfo::exists(coverFile(entry.path))
+        return !entry.hidden && QFileInfo::exists(entry.path)
+               && (!QFileInfo::exists(coverFile(entry.path)) || (entry.opened == 0 && entry.sections == 0))
                && m_coverTried.value(entry.path) != fileStamp(entry.path);
     });
     if (it == m_library.end()) {
@@ -947,6 +951,10 @@ void Backend::fillCovers() {
         if (!book)
             return found;
         found = {book->title, book->author, book->kindName(), book->sectionCount(), false};
+        if (QFileInfo::exists(file)) {
+            found.cover = true;
+            return found;
+        }
         const QImage cover = book->cover(coverHeight);
         if (!cover.isNull()) {
             QDir().mkpath(directory);

@@ -1012,6 +1012,31 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(titleOf("late.epub"), QString("A Small & Quiet Book"), 10000);
     }
 
+    // A library begun again, its covers kept: a book whose cover is there
+    // from before is still read for its title, not left at its file's name.
+    void backendReadsABookWhoseCoverItAlreadyHas() {
+        QTemporaryDir first, again, books;
+        FakePicker picker;
+        QVERIFY(QFile::rename(writePdf(books.path(), 1), books.filePath("draft-7.pdf")));
+        const auto titleIn = [](Backend &backend) {
+            return backend.library().isEmpty() ? QString() : backend.library()[0].toMap().value("title").toString();
+        };
+        {
+            Backend backend(first.path(), &picker);
+            backend.setFolders({books.path()});
+            QTRY_COMPARE(titleIn(backend), QString("Paper"));
+            QTRY_VERIFY(!backend.library()[0].toMap().value("cover").toString().isEmpty());
+        }
+        QDir().mkpath(again.filePath("covers"));
+        for (const QFileInfo &cover : QDir(first.filePath("covers")).entryInfoList(QDir::Files))
+            QVERIFY(QFile::copy(cover.filePath(), again.filePath("covers/" + cover.fileName())));
+        Backend backend(again.path(), &picker);
+        backend.setFolders({books.path()});
+        QCOMPARE(titleIn(backend), QString("Draft 7"));
+        QVERIFY(!backend.library()[0].toMap().value("cover").toString().isEmpty());
+        QTRY_COMPARE(titleIn(backend), QString("Paper"));
+    }
+
     void backendKeepsCoversAndFinishedBooks() {
         QTemporaryDir state, files;
         FakePicker picker;
