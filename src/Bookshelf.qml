@@ -20,9 +20,11 @@ Flickable {
     // Something over the lowest shelf in view, the find bar: one shelf more
     // to scroll, so the last books can come up from under it.
     property bool footCovered: false
-    // The spines: "cover", the edge of each one's cover; "wash", its colors
-    // alone; "cloth", plain, in the theme's colors.
-    property string spineStyle: "cover"
+    // The spines: "printed", the edge of each one's cover with its title and
+    // rules printed round the spine; "cover", its picture and title alone;
+    // "wash", its colors alone; "cloth", plain, in the theme's colors.
+    property string spineStyle: "printed"
+    readonly property bool coverEdge: spineStyle === "printed" || spineStyle === "cover"
     property int currentIndex: 0
     // The book held out to look at, or -1.
     property int peeking: -1
@@ -431,12 +433,17 @@ Flickable {
                     // drawn large, so the spine takes its colors and none of its
                     // shapes. Darkened for the title to stand on. Cloth has none.
                     readonly property bool washed: shelf.spineStyle === "wash"
+                    // The cover's edge from its top, where its picture is: grown
+                    // so its upper part is the spine's height, as the lower part
+                    // is where a cover prints its own title.
                     Image {
                         id: edgeArt
-                        anchors.fill: parent
-                        source: shelf.spineStyle === "cover" ? slot.modelData.cover || "" : ""
+                        width: parent.width
+                        height: Math.round(parent.height / 0.6)
+                        source: shelf.coverEdge ? slot.modelData.cover || "" : ""
                         fillMode: Image.PreserveAspectCrop
                         horizontalAlignment: Image.AlignLeft
+                        verticalAlignment: Image.AlignTop
                         sourceSize.height: 320
                         asynchronous: true
                         cache: true
@@ -461,27 +468,36 @@ Flickable {
                         visible: spine.hasArt
                         color: Qt.rgba(0, 0, 0, spine.washed ? 0.34 : 0.42)
                     }
-                    // Rounded, as a spine is: darker at its edges.
-                    Rectangle {
-                        anchors.fill: parent
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.38) }
-                            GradientStop { position: 0.22; color: Qt.rgba(1, 1, 1, 0.07) }
-                            GradientStop { position: 0.55; color: "transparent" }
-                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.42) }
-                        }
-                    }
-                    // Bands across the head and foot, as a bound book has.
+                    // A double rule across the head and foot, printed in the
+                    // title's ink, its two lines close as a jacket's are. The
+                    // plain cover has none: its picture and title alone.
+                    readonly property bool flat: shelf.spineStyle === "cover"
                     Repeater {
-                        model: [0.07, 0.11, 0.89, 0.93]
+                        model: shelf.spineStyle === "cloth" || spine.flat ? 0 : 4
                         delegate: Rectangle {
-                            required property real modelData
-                            y: Math.round(spine.height * modelData)
+                            required property int index
+                            readonly property int head: Math.round(spine.height * 0.07)
+                            readonly property int foot: Math.round(spine.height * 0.93)
+                            y: index === 0 ? head : index === 1 ? head + 5 : index === 2 ? foot - 5 : foot
                             width: spine.width
                             height: 1
-                            color: shelf.spineStyle === "cloth" ? Qt.rgba(spine.gilt.r, spine.gilt.g, spine.gilt.b, 0.6)
-                                 : spine.hasArt ? Qt.rgba(1, 1, 1, 0.3) : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.3)
+                            color: spine.hasArt ? Qt.rgba(0.957, 0.945, 0.918, 0.45)
+                                 : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.35)
+                        }
+                    }
+                    // Cloth is ruled in gilt instead, a thick line and a thin one
+                    // inside it, as a library binding is.
+                    Repeater {
+                        model: shelf.spineStyle === "cloth" ? 4 : 0
+                        delegate: Rectangle {
+                            required property int index
+                            readonly property bool thick: index === 0 || index === 3
+                            readonly property int head: Math.round(spine.height * 0.07)
+                            readonly property int foot: Math.round(spine.height * 0.93) - 2
+                            y: index === 0 ? head : index === 1 ? head + 5 : index === 2 ? foot - 4 : foot
+                            width: spine.width
+                            height: thick ? 2 : 1
+                            color: Qt.rgba(spine.gilt.r, spine.gilt.g, spine.gilt.b, thick ? 0.75 : 0.6)
                         }
                     }
                     // The title, down the spine, between the bands: on one line
@@ -489,6 +505,7 @@ Flickable {
                     // smaller before it's cut short.
                     Label {
                         anchors.centerIn: parent
+                        z: spine.flat ? 2 : 0
                         width: Math.round(spine.height * 0.74)
                         height: spine.width - 6
                         rotation: 90
@@ -505,6 +522,27 @@ Flickable {
                         lineHeight: 0.9
                         elide: Text.ElideRight
                         color: shelf.spineStyle === "cloth" ? spine.gilt : spine.hasArt ? "#f4f1ea" : theme.foreground
+                    }
+                    // Rounded, as a spine is: darker at its edges, over all that's
+                    // printed on it, so the title and rules go round with it.
+                    Rectangle {
+                        anchors.fill: parent
+                        z: 1
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, spine.flat ? 0.38 : 0.3) }
+                            GradientStop { position: 0.22; color: Qt.rgba(1, 1, 1, 0.07) }
+                            GradientStop { position: 0.55; color: "transparent" }
+                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, spine.flat ? 0.42 : 0.32) }
+                        }
+                        // A jacket's gloss, faint, down the curve's crest.
+                        Rectangle {
+                            x: Math.round(parent.width * 0.2)
+                            width: Math.max(1, Math.round(parent.width * 0.06))
+                            height: parent.height
+                            visible: spine.hasArt && shelf.spineStyle === "printed"
+                            color: Qt.rgba(1, 1, 1, 0.06)
+                        }
                     }
                     // Finished: a dot at the foot, in the accent.
                     Rectangle {

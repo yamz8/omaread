@@ -430,10 +430,11 @@ ApplicationWindow {
         backend.libraryView = views[(views.indexOf(backend.libraryView) + 1) % views.length]
     }
     function spineName(style) {
-        return style === "wash" ? qsTr("Colors") : style === "cloth" ? qsTr("Cloth") : qsTr("Cover")
+        return style === "wash" ? qsTr("Colors") : style === "cloth" ? qsTr("Cloth")
+             : style === "cover" ? qsTr("Cover") : qsTr("Printed")
     }
     function nextSpine() {
-        const styles = ["cover", "wash", "cloth"]
+        const styles = backend.spineStyles
         backend.spineStyle = styles[(styles.indexOf(backend.spineStyle) + 1) % styles.length]
         say(qsTr("Spines: %1").arg(spineName(backend.spineStyle)))
     }

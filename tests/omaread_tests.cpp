@@ -2642,14 +2642,12 @@ private slots:
         // V again stands the books on a shelf, where the arrows go along it.
         QTest::keyClick(window, Qt::Key_V);
         QCOMPARE(backend.libraryView(), QString("shelf"));
-        // L changes how the spines look, the cover's edge first, and round.
-        QCOMPARE(backend.spineStyle(), QString("cover"));
-        QTest::keyClick(window, Qt::Key_L);
-        QCOMPARE(backend.spineStyle(), QString("wash"));
-        QTest::keyClick(window, Qt::Key_L);
-        QCOMPARE(backend.spineStyle(), QString("cloth"));
-        QTest::keyClick(window, Qt::Key_L);
-        QCOMPARE(backend.spineStyle(), QString("cover"));
+        // L changes how the spines look, printed round the spine first, and round.
+        QCOMPARE(backend.spineStyle(), QString("printed"));
+        for (const char *style : {"cover", "wash", "cloth", "printed"}) {
+            QTest::keyClick(window, Qt::Key_L);
+            QCOMPARE(backend.spineStyle(), QString(style));
+        }
         auto *bookshelf = item(window->contentItem(), "bookshelf");
         QTRY_VERIFY(bookshelf->isVisible());
         QCOMPARE(bookshelf->property("count").toInt(), 3);
