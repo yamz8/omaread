@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -349,7 +350,9 @@ QVariantList Backend::library() const {
                             {"length", entry.lengthOf == fileStamp(entry.path) ? double(entry.length) : 0.0},
                             {"tone", entry.toneOf == QFileInfo(coverFile(entry.path)).fileName() ? entry.tone : QString()},
                             {"cover", QFileInfo::exists(coverFile(entry.path))
-                                          ? QUrl::fromLocalFile(coverFile(entry.path)).toString() : QString()}};
+                                          ? QUrl::fromLocalFile(coverFile(entry.path)).toString() : QString()},
+                            // Its shape, so a cover shown whole is laid out at it; 0 without one.
+                            {"aspect", coverAspect(coverFile(entry.path))}};
     }
     return list;
 }
@@ -852,6 +855,18 @@ void Backend::setFinished(const QString &path, bool finished) {
             emit libraryChanged();
             scheduleSave();
         }
+}
+
+double Backend::coverAspect(const QString &file) const {
+    const QString name = QFileInfo(file).fileName();
+    if (const auto it = m_coverAspect.constFind(name); it != m_coverAspect.cend())
+        return *it;
+    if (!QFileInfo::exists(file))
+        return 0;
+    const QSize size = QImageReader(file).size();
+    const double aspect = size.isValid() && size.height() > 0 ? double(size.width()) / size.height() : 0;
+    m_coverAspect.insert(name, aspect);
+    return aspect;
 }
 
 QString Backend::coverFile(const QString &path) const {

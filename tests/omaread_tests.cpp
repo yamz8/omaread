@@ -1037,6 +1037,24 @@ private slots:
         QTRY_COMPARE(titleIn(backend), QString("Paper"));
     }
 
+    void backendKnowsEachCoversShape() {
+        QTemporaryDir state, books;
+        FakePicker picker;
+        writePdf(books.path(), 1);
+        writeText(books.filePath("plain.md"), "# Plain\nText.\n");
+        Backend backend(state.path(), &picker);
+        backend.setFolders({books.path()});
+        const auto aspectOf = [&](const QString &kind) {
+            for (const QVariant &book : backend.library())
+                if (book.toMap().value("kind").toString() == kind)
+                    return book.toMap().value("aspect").toDouble();
+            return -1.0;
+        };
+        // A page's cover is the page's shape; a book without one has none.
+        QTRY_VERIFY(aspectOf("pdf") > 0.3 && aspectOf("pdf") < 1.5);
+        QCOMPARE(aspectOf("markdown"), 0.0);
+    }
+
     void backendKeepsCoversAndFinishedBooks() {
         QTemporaryDir state, files;
         FakePicker picker;
@@ -2508,6 +2526,72 @@ private slots:
         QCOMPARE(bookshelf->property("peeking").toInt(), bookshelf->property("currentIndex").toInt());
         QTest::keyRelease(window, Qt::Key_Space);
         QCOMPARE(bookshelf->property("peeking").toInt(), -1);
+    }
+
+    void windowPutsABookBackOnItsShelf() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        writeText(books.filePath("one.md"), "# One\nText.\n");
+        writeText(books.filePath("two.md"), "# Two\nText.\n");
+        writeText(books.filePath("three.md"), "# Two\nAgain.\n");
+        backend.setFolders({books.path()});
+        backend.setLibraryView("shelf");
+        backend.setLibrarySort("title");
+        backend.setTransition("slide");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        auto *bookshelf = item(window->contentItem(), "bookshelf");
+        auto *opening = item(window->contentItem(), "opening");
+        QTRY_COMPARE(bookshelf->property("count").toInt(), 3);
+
+        // Only books of the same title and author are told apart by file.
+        const auto shares = [&](const QString &file) {
+            QVariant result;
+            for (const QVariant &book : backend.library())
+                if (book.toMap().value("fileName").toString() == file)
+                    QMetaObject::invokeMethod(window, "sharesTitle", Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, book));
+            return result.toBool();
+        };
+        QVERIFY(!shares("one.md"));
+        QVERIFY(shares("two.md"));
+        QVERIFY(shares("three.md"));
+
+        // Opened from the shelf and closed, the book goes back to it, chosen.
+        QTest::keyClick(window, Qt::Key_End);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(backend.isOpen());
+        QTRY_VERIFY(!opening->property("running").toBool());
+        const QString path = backend.property("path").toString();
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(opening->property("running").toBool());
+        QTRY_VERIFY(!backend.isOpen());
+        QTRY_VERIFY(!opening->property("running").toBool());
+        const QVariantList shelf = window->property("shelf").toList();
+        const int at = bookshelf->property("currentIndex").toInt();
+        QCOMPARE(shelf.value(at).toMap().value("path").toString(), path);
+        QTRY_VERIFY(window->property("browsing").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
     void windowReadsFromTheKeyboard() {

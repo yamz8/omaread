@@ -405,6 +405,21 @@ ApplicationWindow {
                                   : sort === "progress" ? b.progress - a.progress
                                   : b.recent - a.recent)
     }
+    // Titles more than one book in the library has, told apart in the list
+    // by their files' names, as nothing else would.
+    readonly property var sharedTitles: {
+        const seen = {}, shared = {}
+        for (const b of backend.library) {
+            const key = (b.title || "").toLowerCase() + "\n" + (b.author || "").toLowerCase()
+            if (seen[key])
+                shared[key] = true
+            seen[key] = true
+        }
+        return shared
+    }
+    function sharesTitle(book) {
+        return sharedTitles[(book.title || "").toLowerCase() + "\n" + (book.author || "").toLowerCase()] === true
+    }
     readonly property var shelfView: backend.libraryView === "grid" ? shelfGrid
                                    : backend.libraryView === "shelf" || backend.libraryView === "display" ? bookshelf : shelfList
     function sortName(sort) {
@@ -488,7 +503,20 @@ ApplicationWindow {
         if (at < 0 || view.count === 0) return false
         view.currentIndex = at
         view.positionViewAtIndex(at, ListView.Contain)
+        wholeRows(view)
         return true
+    }
+    // A grid or list scrolled by the keys shows whole rows from its top, as
+    // a row cut across under the heading looks torn: on to the next row's
+    // start, or back to this one's if the book chosen would go out of sight.
+    function wholeRows(view) {
+        const step = view === shelfGrid ? view.cellHeight : view.rowStep
+        const over = (view.contentY - view.originY) % step
+        if (step <= 0 || over < 1 || over > step - 1)
+            return
+        const item = view.currentItem
+        const on = view.contentY + step - over
+        view.contentY = !item || item.y >= on ? on : view.contentY - over
     }
 
     function moveShelf(key) {
@@ -505,6 +533,7 @@ ApplicationWindow {
             view.currentIndex = Math.max(0, Math.min(view.count - 1, view.currentIndex + (key === Qt.Key_Down ? 1 : -1)))
         }
         view.positionViewAtIndex(view.currentIndex, GridView.Contain)
+        wholeRows(view)
     }
 
     // What the text is laid out in, so the backend counts the book's pages
@@ -973,6 +1002,25 @@ ApplicationWindow {
         else if (win.visibility === Window.FullScreen)
             win.showNormal()
         else if (backend.open)
+            closeBook()
+    }
+    // A book read from the shelf goes back to it, as it came, unless pages
+    // are set to change at once; otherwise the library is simply there.
+    function closeBook() {
+        const path = backend.path
+        const book = backend.library.find(b => b.path === path)
+        if (!book || shelfView !== bookshelf || backend.transition === "none"
+                || !opening.close(book, () => {
+                       // The book's place once the shelf has it again: chosen,
+                       // and its row in sight.
+                       const at = win.shelf.findIndex(b => b.path === path)
+                       if (at < 0)
+                           return null
+                       bookshelf.currentIndex = at
+                       bookshelf.showNow(at)
+                       const shown = bookshelf.currentBook()
+                       return shown ? shown.coverPlace(opening) : null
+                   }))
             backend.close()
     }
 
@@ -1241,6 +1289,10 @@ ApplicationWindow {
                             readonly property int columns: Math.max(2, Math.floor(width / 190))
                             cellWidth: Math.floor(width / columns)
                             cellHeight: Math.round(cellWidth * 1.5) + Math.round(win.uiSize * 4.4)
+                            // Room after the last row for it to come to the top
+                            // whole, and a flick settles on a row's start.
+                            bottomMargin: (cellHeight - height % cellHeight) % cellHeight
+                            snapMode: GridView.SnapToRow
                             // By count, each reading its own entry: the list is new whenever a cover
                             // or a place is saved, and rebuilding every item would lose a click.
                             model: win.shelf.length
@@ -1309,6 +1361,9 @@ ApplicationWindow {
                             visible: backend.libraryView === "list"
                             clip: true
                             spacing: 2
+                            readonly property int rowStep: Math.round(win.uiSize * 5) + spacing
+                            bottomMargin: (rowStep - height % rowStep) % rowStep
+                            snapMode: ListView.SnapToItem
                             // By count, each reading its own entry: the list is new whenever a cover
                             // or a place is saved, and rebuilding every item would lose a click.
                             model: win.shelf.length
@@ -1358,9 +1413,10 @@ ApplicationWindow {
                                         Label {
                                             Layout.fillWidth: true
                                             horizontalAlignment: Text.AlignLeft
-                                            text: row.modelData.exists
-                                                  ? (row.modelData.author ? row.modelData.author + " · " : "") + row.modelData.fileName
-                                                  : qsTr("Missing: %1").arg(row.modelData.fileName)
+                                            text: !row.modelData.exists ? qsTr("Missing: %1").arg(row.modelData.fileName)
+                                                  : [row.modelData.author || "",
+                                                     win.sharesTitle(row.modelData) ? row.modelData.fileName : ""]
+                                                    .filter(t => t !== "").join(" · ") || " "
                                             color: win.muted
                                             elide: Text.ElideRight
                                         }
@@ -2417,6 +2473,16 @@ ApplicationWindow {
             visible: win.toast !== "" && !backend.open && backend.error === ""
             text: win.toast
             color: theme.accent
+            // On the page's own color, as the shelves run down under it.
+            leftPadding: 12
+            rightPadding: 12
+            topPadding: 6
+            bottomPadding: 6
+            background: Rectangle {
+                color: theme.background
+                radius: Math.min(6, theme.radius)
+                border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+            }
         }
     }
 

@@ -71,9 +71,13 @@ Flickable {
     // stands, and when held out.
     readonly property real resting: faceOut ? 70 : 0
     readonly property real turned: faceOut ? 90 : 52
-    function shown(w, h, angle) {
+    function shown(w, c, angle) {
         const a = angle * Math.PI / 180
-        return w * Math.cos(a) + h / 1.5 * Math.sin(a)
+        return w * Math.cos(a) + c * Math.sin(a)
+    }
+    // A cover's width at a height: its own shape, as BookCover shows it.
+    function coverWidth(book, h) {
+        return Math.round(h * Math.max(0.5, Math.min(1, book.aspect > 0 ? book.aspect : 2 / 3)))
     }
 
     function hash(text) {
@@ -115,7 +119,7 @@ Flickable {
         for (const book of model) {
             const h = heightOf(book), w = spineWidth(book, h)
             // The room it takes along the ledge, as it stands.
-            const span = faceOut ? Math.ceil(shown(w, h, resting)) + 16 : w + 2
+            const span = faceOut ? Math.ceil(shown(w, coverWidth(book, h), resting)) + 16 : w + 2
             if (x + span > width - inset && x > inset) {
                 ++row
                 x = inset
@@ -209,6 +213,13 @@ Flickable {
             contentY = Math.max(0, rowTop)
         else if (rowBottom > contentY + seen)
             contentY = Math.min(Math.max(0, contentHeight + bottomMargin - height), rowBottom - seen)
+    }
+
+    // The same, at once, for a book being put back to land where it shows.
+    function showNow(index) {
+        positionViewAtIndex(index)
+        if (glide.running)
+            glide.complete()
     }
 
     // The books chosen and their order, as words: when they change, the
@@ -408,7 +419,7 @@ Flickable {
         delegate: Item {
             required property int index
             readonly property var place: shelf.layout.slots[index] || { x: 0, row: 0, w: 0, h: 0, span: 0 }
-            readonly property real shown: shelf.shown(place.w, place.h, shelf.resting)
+            readonly property real shown: shelf.shown(place.w, shelf.coverWidth(shelf.model[index] || ({}), place.h), shelf.resting)
             readonly property real start: place.x + Math.max(0, (place.span - shown) / 2)
             x: win.rightToLeft ? shelf.width - start - shown : start
             y: shelf.floorOf(place.row) - place.h
@@ -461,8 +472,8 @@ Flickable {
             readonly property var modelData: shelf.model[index] || ({})
             readonly property var place: shelf.layout.slots[index] || { x: 0, row: 0, w: 0, h: 0, span: 0 }
             readonly property bool current: index === shelf.currentIndex
-            // The cover, as tall as the book and a book's shape.
-            readonly property real coverWidth: Math.round(place.h / 1.5)
+            // The cover, as tall as the book and its own shape.
+            readonly property real coverWidth: shelf.coverWidth(modelData, place.h)
 
             x: win.rightToLeft ? shelf.width - place.x - place.span : place.x
             y: shelf.floorOf(place.row) - place.h
@@ -471,7 +482,7 @@ Flickable {
             readonly property bool held: index === shelf.peeking
             z: held ? 3 : current ? 2 : hover.containsMouse ? 1 : 0
             // Gone from the shelf while it's taken down and opened.
-            opacity: (current && opening.running ? 0 : 1) * shelf.settled
+            opacity: (current && opening.away ? 0 : 1) * shelf.settled
             // A shelf's last book leans; chosen, held or opened, it stands up
             // straight first, and leans back once let be. It leans from its
             // foot's corner nearest its neighbour, its click and ribbon with it.

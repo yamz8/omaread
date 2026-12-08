@@ -35,6 +35,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool open READ isOpen NOTIFY bookChanged)
     Q_PROPERTY(int bookId READ bookId NOTIFY bookChanged)
     Q_PROPERTY(QString title READ title NOTIFY bookChanged)
+    // The open book's file, as the library knows it.
+    Q_PROPERTY(QString path READ path NOTIFY bookChanged)
     Q_PROPERTY(QString author READ author NOTIFY bookChanged)
     Q_PROPERTY(QString kind READ kind NOTIFY bookChanged)
     Q_PROPERTY(bool paged READ paged NOTIFY bookChanged)
@@ -158,6 +160,7 @@ public:
 
     bool isOpen() const { return bool(m_book); }
     int bookId() const { return m_book ? m_book->id : 0; }
+    QString path() const { return m_book ? m_book->path : QString(); }
     QString title() const { return m_book ? m_book->title : QString(); }
     QString author() const { return m_book ? m_book->author : QString(); }
     QString kind() const { return m_book ? m_book->kindName() : QString(); }
@@ -488,6 +491,10 @@ private:
     // Each cover's color, found in the background from its saved image.
     QSet<QString> m_toneTried;
     bool m_toneBusy = false;
+    // Each saved cover's width over its height, read from its file's header
+    // once: the file's name changes with the book's, so it never goes stale.
+    mutable QHash<QString, double> m_coverAspect;
+    double coverAspect(const QString &file) const;
     void fillTones();
     // Each EPUB's series, read in the background from its package alone.
     bool m_seriesBusy = false;

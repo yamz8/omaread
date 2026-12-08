@@ -23,10 +23,31 @@ Item {
         return theme.colors[name] || theme.accent
     }
 
+    // The cover's own shape, as wide as it is for its height: known from
+    // the library once the cover's saved, from the picture once it's
+    // loaded, or a book's usual two by three. Within reason, so a cover
+    // cut far wider or narrower than a book's is still a book's shape.
+    readonly property real known: book.aspect > 0 ? book.aspect : loaded > 0 ? loaded : 2 / 3
+    // The picture's shape, noted as it loads: not bound to it, as how the
+    // picture is fitted depends on this in turn.
+    property real loaded: 0
+    readonly property real shape: Math.max(0.5, Math.min(1, known))
+    // A picture far from a book's shape, a comic's title banner as its first
+    // page: shown whole on a board of its own paper's color, as a title page.
+    readonly property bool banner: Math.abs(known - shape) > 0.01
+    // The cover shown whole, as large as the room allows, standing on its
+    // foot in the middle, as books of other shapes stand on a shelf.
+    readonly property bool wider: width > 0 && height > 0 && shape > width / height
+
     Rectangle {
-        anchors.fill: parent
+        id: board
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: cover.wider ? parent.width : Math.round(parent.height * cover.shape)
+        height: cover.wider ? Math.round(parent.width / cover.shape) : parent.height
         radius: Math.min(4, theme.radius)
-        color: Qt.tint(theme.background, Qt.rgba(cover.hue.r, cover.hue.g, cover.hue.b, 0.28))
+        color: cover.banner && cover.book.tone ? cover.book.tone
+             : Qt.tint(theme.background, Qt.rgba(cover.hue.r, cover.hue.g, cover.hue.b, 0.28))
         border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
         clip: true
         opacity: cover.book.exists === false ? 0.5 : 1
@@ -35,11 +56,13 @@ Item {
             id: art
             anchors.fill: parent
             source: cover.book.cover || ""
-            fillMode: Image.PreserveAspectCrop
+            anchors.margins: cover.banner ? Math.round(parent.width * 0.06) : 0
+            fillMode: cover.banner ? Image.PreserveAspectFit : Image.PreserveAspectCrop
             asynchronous: true
             cache: true
             sourceSize.height: cover.small ? 160 : 480
             visible: status === Image.Ready
+            onStatusChanged: cover.loaded = status === Image.Ready && implicitHeight > 0 ? implicitWidth / implicitHeight : 0
         }
         // No cover of its own: the title, set like a book's.
         Column {
@@ -52,7 +75,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 text: cover.small ? (cover.book.title || "?").charAt(0) : (cover.book.title || "")
                 font.family: "Noto Serif"
-                font.pixelSize: cover.small ? Math.round(cover.height * 0.45) : Math.round(cover.width / 9)
+                font.pixelSize: cover.small ? Math.round(board.height * 0.45) : Math.round(board.width / 9)
                 font.bold: true
                 wrapMode: Text.Wrap
                 maximumLineCount: 5
@@ -72,7 +95,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 text: cover.book.author || ""
                 font.family: "Noto Serif"
-                font.pixelSize: Math.round(cover.width / 14)
+                font.pixelSize: Math.round(board.width / 14)
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -99,8 +122,8 @@ Item {
     // Finished: a mark in the corner.
     Rectangle {
         visible: cover.book.finished === true
-        anchors.top: parent.top
-        anchors.right: parent.right
+        anchors.top: board.top
+        anchors.right: board.right
         anchors.margins: cover.small ? 2 : 8
         width: cover.small ? 14 : 26
         height: width
