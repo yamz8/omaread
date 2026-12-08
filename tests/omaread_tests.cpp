@@ -2594,6 +2594,59 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
+    void windowScrollsCoversByWholeRows() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        for (int i = 0; i < 40; ++i)
+            writeText(books.filePath(QString("book%1.md").arg(i, 2, 10, QChar('0'))), QString("# Book %1\nText.\n").arg(i).toUtf8());
+        backend.setFolders({books.path()});
+        backend.setLibraryView("grid");
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(900, 700);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+
+        for (const char *name : {"shelf", "shelfList"}) {
+            auto *view = item(window->contentItem(), name);
+            QTRY_VERIFY(view->isVisible());
+            QTRY_COMPARE(view->property("count").toInt(), 40);
+            const double step = QString(name) == "shelf" ? view->property("cellHeight").toDouble()
+                                                         : view->property("rowStep").toDouble();
+            const auto whole = [&] {
+                const double top = view->property("contentY").toDouble() - view->property("originY").toDouble();
+                return std::fmod(top + 0.5, step) < 1.0;
+            };
+            // By the keys, down a row at a time and on to the last.
+            for (int i = 0; i < 40; ++i) {
+                QTest::keyClick(window, Qt::Key_Down);
+                QVERIFY2(whole(), qPrintable(QString("%1 after %2 down").arg(name).arg(i + 1)));
+            }
+            QVERIFY(view->property("contentY").toDouble() > 0);
+            // By the wheel, settling on a row.
+            const QPointF at = view->mapToScene(QPointF(view->width() / 2, view->height() / 2));
+            QWheelEvent wheel(at, window->mapToGlobal(at), QPoint(), QPoint(0, 90), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(window, &wheel);
+            QTRY_VERIFY2(whole() && !view->property("moving").toBool(), name);
+            backend.setLibraryView("list");
+        }
+    }
+
     void windowReadsFromTheKeyboard() {
         // A temp language, theme and library, so the test never depends on the desktop's.
         QTemporaryDir dir, files;

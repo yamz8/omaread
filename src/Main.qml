@@ -503,16 +503,19 @@ ApplicationWindow {
         if (at < 0 || view.count === 0) return false
         view.currentIndex = at
         view.positionViewAtIndex(at, ListView.Contain)
-        wholeRows(view)
         return true
     }
     // A grid or list scrolled by the keys shows whole rows from its top, as
     // a row cut across under the heading looks torn: on to the next row's
     // start, or back to this one's if the book chosen would go out of sight.
     function wholeRows(view) {
+        if (view !== shelfGrid && view !== shelfList)
+            return
         const step = view === shelfGrid ? view.cellHeight : view.rowStep
+        if (!(step > 0))
+            return
         const over = (view.contentY - view.originY) % step
-        if (step <= 0 || over < 1 || over > step - 1)
+        if (over < 1 || over > step - 1)
             return
         const item = view.currentItem
         const on = view.contentY + step - over
@@ -1291,7 +1294,7 @@ ApplicationWindow {
                             cellHeight: Math.round(cellWidth * 1.5) + Math.round(win.uiSize * 4.4)
                             // Room after the last row for it to come to the top
                             // whole, and a flick settles on a row's start.
-                            bottomMargin: (cellHeight - height % cellHeight) % cellHeight
+                            bottomMargin: cellHeight > 0 ? height % cellHeight : 0
                             snapMode: GridView.SnapToRow
                             // By count, each reading its own entry: the list is new whenever a cover
                             // or a place is saved, and rebuilding every item would lose a click.
@@ -1362,7 +1365,7 @@ ApplicationWindow {
                             clip: true
                             spacing: 2
                             readonly property int rowStep: Math.round(win.uiSize * 5) + spacing
-                            bottomMargin: (rowStep - height % rowStep) % rowStep
+                            bottomMargin: rowStep > 0 ? (height + spacing) % rowStep : 0
                             snapMode: ListView.SnapToItem
                             // By count, each reading its own entry: the list is new whenever a cover
                             // or a place is saved, and rebuilding every item would lose a click.

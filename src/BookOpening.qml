@@ -46,6 +46,7 @@ Item {
         opening.opened = false
         opening.waiting = false
         opening.opacity = 1
+        flying.opacity = 1
         motion.restart()
     }
 
@@ -71,6 +72,7 @@ Item {
             front.opacity = 0
             dim.opacity = 1
             opening.opacity = 1
+            flying.opacity = 1
             backend.close()
             fold.restart()
         })
@@ -82,13 +84,17 @@ Item {
     }
     property rect to: Qt.rect(0, 0, 0, 0)
     property real toAngle: 90
+    // Not on the shelf shown, as in a filter it's no longer in: it sinks
+    // back a little where it is, and is gone.
+    property bool lost: false
     function home() {
         const at = place ? place() : null
+        lost = !at
         if (at) {
             to = at.rect
             toAngle = at.angle
         } else {
-            to = Qt.rect((width - endWidth) / 2, (height - endHeight) / 2, endWidth, endHeight)
+            to = Qt.rect((width - endWidth * 0.8) / 2, (height - endHeight * 0.8) / 2, endWidth * 0.8, endHeight * 0.8)
             toAngle = 0
         }
     }
@@ -121,6 +127,7 @@ Item {
             NumberAnimation { target: flying; property: "height"; to: opening.to.height; duration: 420; easing.type: Easing.InOutCubic }
             NumberAnimation { target: turn; property: "angle"; to: opening.toAngle; duration: 420; easing.type: Easing.InOutCubic }
             NumberAnimation { target: dim; property: "opacity"; to: 0; duration: 420; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "opacity"; to: opening.lost ? 0 : 1; duration: 420; easing.type: Easing.InOutCubic }
             SequentialAnimation {
                 PauseAnimation { duration: 330 }
                 ScriptAction { script: opening.landing = true }
