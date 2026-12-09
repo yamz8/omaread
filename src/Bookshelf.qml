@@ -340,6 +340,24 @@ Flickable {
                             GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.035) }
                         }
                     }
+                    // A grain too faint to see over the wall's long, gentle
+                    // shading: a screen has only so many levels of a colour,
+                    // and drawn smooth the shading came out in bands a few
+                    // dozen points tall, each a flat step. Moving each point
+                    // by up to a couple of levels, at random, blends the
+                    // steps. Pale on a dark wall and dark on a pale one, as
+                    // only then can it move a point at all, and as strong as
+                    // the wall's own lightness needs for those few levels,
+                    // whatever the theme's colors.
+                    Image {
+                        readonly property real light: (shelf.wall.r + shelf.wall.g + shelf.wall.b) / 3
+                        anchors.fill: parent
+                        source: light < 0.5 ? "image://omaread/grain/white" : "image://omaread/grain/black"
+                        fillMode: Image.Tile
+                        smooth: false
+                        cache: true
+                        opacity: 2.5 / 255 / Math.max(0.05, light < 0.5 ? 1 - light : light)
+                    }
                     // Beside the sides.
                     Rectangle {
                         width: 22
@@ -365,7 +383,7 @@ Flickable {
                 // forward: darker at the back, where the books stand and the
                 // light doesn't reach, lit towards the front.
                 Rectangle {
-                    id: top
+                    id: upper
                     x: shelf.side
                     y: shelf.headroom + shelf.bookHeight - shelf.setBack
                     width: parent.width - 2 * shelf.side
@@ -382,7 +400,7 @@ Flickable {
                 // towards its foot. Two planes, lit differently, are what
                 // make the board read as a thick one seen from above.
                 Rectangle {
-                    y: top.y + top.height
+                    y: upper.y + upper.height
                     width: parent.width
                     height: shelf.edge
                     gradient: Gradient {

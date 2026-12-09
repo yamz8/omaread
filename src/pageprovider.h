@@ -26,7 +26,8 @@ struct OpenBook {
 // Serves image://omaread/page/<book>/<page>[/<background>/<foreground>] for a
 // paged book's pages, tinted when the colors are given, and
 // image://omaread/res/<book>/<hex path> for an EPUB's images. A request for a
-// book that is no longer open gets an empty image.
+// book that is no longer open gets an empty image. image://omaread/grain/white
+// and grain/black, needing no book, are the shelf's dithering grain.
 class PageProvider : public QQuickImageProvider {
 public:
     explicit PageProvider(std::shared_ptr<OpenBook> open)
@@ -37,6 +38,9 @@ public:
 
     // The image for an id, as requestImage draws it; tests call it directly.
     static QImage image(const Book &book, const QString &id, const QSize &requestedSize);
+    // A tile of grain in one color, each pixel's alpha anywhere from clear to
+    // solid, evenly and without pattern; the same every time.
+    static QImage grain(const QColor &color);
 
 private:
     std::shared_ptr<OpenBook> m_open;
