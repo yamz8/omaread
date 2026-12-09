@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <utility>
 #include <QClipboard>
 #include <QCryptographicHash>
 #include <QDate>
@@ -936,6 +937,8 @@ void Backend::forgetPath(const QString &path) {
     const auto it = std::find_if(m_library.begin(), m_library.end(), [&](const Entry &e) { return e.path == path; });
     if (it == m_library.end())
         return;
+    m_forgotten = *it;
+    m_forgottenAt = it - m_library.begin();
     // A book in a watched folder would come straight back: it is hidden instead.
     const bool watched = std::any_of(m_folders.begin(), m_folders.end(), [&](const QString &folder) {
         return path.startsWith(QDir::cleanPath(folder) + '/');
@@ -945,6 +948,22 @@ void Backend::forgetPath(const QString &path) {
                     {}, {}, {}, 0, {}, 0, {}};
     else
         m_library.erase(it);
+    libraryEdited();
+    scheduleSave();
+}
+
+void Backend::unforget() {
+    if (!m_forgotten)
+        return;
+    Entry entry = *std::exchange(m_forgotten, std::nullopt);
+    // Hidden in its watched folder, or found there again since, it is still
+    // listed: it takes that one's place, as it was before.
+    const auto it = std::find_if(m_library.begin(), m_library.end(), [&](const Entry &e) { return e.path == entry.path; });
+    if (it != m_library.end())
+        *it = entry;
+    else
+        m_library.insert(std::min(m_forgottenAt, m_library.size()), entry);
+    emit statsChanged();
     libraryEdited();
     scheduleSave();
 }

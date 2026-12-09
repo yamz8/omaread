@@ -91,6 +91,7 @@ omaread skill install               # teach coding agents to use these commands
 | --- | --- |
 | `O` | Open a book or document, also by dropping it on the window |
 | arrows, `Enter`, `Delete` | Choose a book, open it, or forget it |
+| `Ctrl`+`Z` | Put back the book just forgotten |
 | `S` `Tab` `/` `V` | Order, which books, search, shelf, covers or a list |
 | `M` | Mark a book finished, or not |
 | `Esc` | Back to the library |

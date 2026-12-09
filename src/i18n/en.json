@@ -212,5 +212,7 @@
   "Spines": "Spines",
   "Open a book…": "Open a book…",
   "Back to the library  (Esc)": "Back to the library  (Esc)",
-  "Started": "Started"
+  "Started": "Started",
+  "Removed “%1”": "Removed “%1”",
+  "Undo": "Undo"
 }

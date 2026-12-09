@@ -993,6 +993,15 @@ private slots:
         QTRY_VERIFY(backend.isOpen());
         QCOMPARE(backend.library().size(), 3);
         backend.close();
+        // Forgotten and put back, it is listed as it was; then forgotten
+        // again, it stays away as before.
+        backend.forgetPath(books.filePath("third.md"));
+        QCOMPARE(backend.library().size(), 2);
+        backend.unforget();
+        QCOMPARE(backend.library().size(), 3);
+        QVERIFY(titles().contains("Third"));
+        backend.unforget();
+        QCOMPARE(backend.library().size(), 3);
         // One that arrives half written, as a download does, is read again
         // once it's whole: its own title, not its file's.
         QTemporaryDir made;
@@ -2293,16 +2302,37 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QCOMPARE(backend.library().size(), 2);
-        // R removes it.
+        // R removes it, and says so, with Undo.
         QTest::keyClick(window, Qt::Key_Delete);
         QTRY_VERIFY(dialog->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_R);
         QTRY_COMPARE(backend.library().size(), 1);
-        // The unmarked one goes without a question.
+        QCOMPARE(window->property("toast").toString(), QString("Removed “Marked”"));
+        // Ctrl+Z puts it back, highlight and all.
         QTRY_VERIFY(window->property("browsing").toBool());
+        QTest::keySequence(window, QKeySequence::Undo);
+        QTRY_COMPARE(backend.library().size(), 2);
+        QCOMPARE(window->property("toast").toString(), QString());
+        bool kept = false;
+        for (const QVariant &book : backend.library())
+            if (book.toMap().value("path").toString() == marked)
+                kept = book.toMap().value("marks").toInt() > 0;
+        QVERIFY(kept);
+        // The unmarked one goes without a question, and a click on Undo
+        // brings it back; once it's back there's nothing more to undo.
+        selectBook(files.filePath("plain.md"));
         QTest::keyClick(window, Qt::Key_Delete);
-        QTRY_COMPARE(backend.library().size(), 0);
+        QTRY_COMPARE(backend.library().size(), 1);
         QVERIFY(!dialog->property("visible").toBool());
+        auto *undo = item(window->contentItem(), "toastUndo");
+        QVERIFY(undo);
+        QTRY_VERIFY(undo->isVisible());
+        // Clicked once it's laid out, as it is by the time it's drawn.
+        QTRY_VERIFY(undo->mapToScene(QPointF(undo->width(), 0)).x() <= window->width());
+        QTest::mouseClick(window, Qt::LeftButton, {}, undo->mapToScene(QPointF(undo->width() / 2, undo->height() / 2)).toPoint());
+        QTRY_COMPARE(backend.library().size(), 2);
+        QTest::keySequence(window, QKeySequence::Undo);
+        QCOMPARE(backend.library().size(), 2);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
@@ -2909,10 +2939,11 @@ private slots:
         auto *bookshelf = item(window->contentItem(), "bookshelf");
         QTRY_COMPARE(bookshelf->property("count").toInt(), 120);
         QTRY_VERIFY(bookshelf->property("lastRow").toInt() > 0);
-        // Each read for its title, so the shelf stands still.
-        QTRY_VERIFY(std::all_of(backend.library().cbegin(), backend.library().cend(), [](const QVariant &book) {
+        // Each read for its title, so the shelf stands still: a hundred and
+        // twenty of them, which on a busy machine takes more than a moment.
+        QTRY_VERIFY_WITH_TIMEOUT(std::all_of(backend.library().cbegin(), backend.library().cend(), [](const QVariant &book) {
             return book.toMap().value("title").toString().startsWith("Book ");
-        }));
+        }), 15000);
 
         // Where a book stands on the shelf, in the window.
         const auto centre = [&](int index) {

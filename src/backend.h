@@ -272,6 +272,8 @@ public:
     Q_INVOKABLE void openRecent(int index);
     // Forgets a book by its path, as the library lists it.
     Q_INVOKABLE void forgetPath(const QString &path);
+    // Puts back the book last forgotten, as it was and where it stood.
+    Q_INVOKABLE void unforget();
     // Marks a book read to the end, or not.
     Q_INVOKABLE void setFinished(const QString &path, bool finished);
     // The folders whose books join the library by themselves: ~/Books.
@@ -487,6 +489,9 @@ private:
     QString m_stateFile;
     FilePicker *m_picker = nullptr;
     QList<Entry> m_library;
+    // The book last forgotten and where it stood, for it to be put back.
+    std::optional<Entry> m_forgotten;
+    qsizetype m_forgottenAt = 0;
     std::shared_ptr<OpenBook> m_open = std::make_shared<OpenBook>();
     std::shared_ptr<Book> m_book;
     // By contents entry, for those named only by a number; found after the

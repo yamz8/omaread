@@ -10,7 +10,7 @@ Popup {
     objectName: "forgetDialog"
     property var book: ({})
     function ask(entry) { book = entry; open() }
-    function remove() { close(); backend.forgetPath(book.path) }
+    function remove() { close(); win.forgetNow(book) }
     anchors.centerIn: Overlay.overlay
     width: Math.min(Math.round(win.uiSize * 32), win.width - 48)
     modal: true

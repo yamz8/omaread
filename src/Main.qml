@@ -154,6 +154,8 @@ ApplicationWindow {
     property bool restoring: false
     property bool finding: false
     property string toast: ""
+    // What the notice's Undo does, when it has one: a book forgotten put back.
+    property var undo: null
 
     readonly property int step: backend.paged && backend.spread && !panelView ? 2 : 1
     // A paged book read right to left, as manga are: pages side by side and
@@ -470,7 +472,13 @@ ApplicationWindow {
         if (book.marks > 0)
             forgetDialog.ask(book)
         else
-            backend.forgetPath(book.path)
+            forgetNow(book)
+    }
+    // Forgotten, it can be put back for a few seconds, in case Delete was
+    // pressed on the wrong book: its place in it goes with it.
+    function forgetNow(book) {
+        backend.forgetPath(book.path)
+        say(qsTr("Removed “%1”").arg(book.title), () => backend.unforget())
     }
     function shelfBook() { return shelf[Math.max(0, Math.min(shelfView.currentIndex, shelf.length - 1))] }
     // On the bookshelf, a book is taken down and opened, unless pages are
@@ -981,9 +989,20 @@ ApplicationWindow {
             if (sheets.itemAt(i))
                 sheets.itemAt(i).clearSelection()
     }
-    function say(text) {
+    function say(text, undo) {
         toast = text
+        win.undo = undo || null
+        toastTimer.interval = undo ? 8000 : 4000
         toastTimer.restart()
+    }
+    function undoLast() {
+        const undo = win.undo
+        if (!undo)
+            return
+        win.undo = null
+        toast = ""
+        toastTimer.stop()
+        undo()
     }
     function startFinding() {
         finding = true
@@ -1044,7 +1063,7 @@ ApplicationWindow {
     }
 
     // Long enough to read, as Omacut's and Signed's status lines give it.
-    Timer { id: toastTimer; interval: 4000; onTriggered: win.toast = "" }
+    Timer { id: toastTimer; interval: 4000; onTriggered: { win.toast = ""; win.undo = null } }
 
     Connections {
         target: backend
@@ -1188,6 +1207,7 @@ ApplicationWindow {
             win.say(finished ? qsTr("Finished") : qsTr("Not finished"))
         }
     }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.shelfKeys && win.undo !== null; onActivated: win.undoLast() }
     Shortcut { sequence: "S"; enabled: win.shelfKeys; onActivated: win.nextSort() }
     Shortcut { sequence: "V"; enabled: win.shelfKeys; onActivated: win.nextView() }
     Shortcut { sequence: "L"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.nextSpine() }
@@ -2740,24 +2760,49 @@ ApplicationWindow {
 
         // In the library, which has no footer, the same word sits where the
         // footer's would, at the end of the bottom line.
-        Label {
+        // On the page's own color, as the shelves run down under it; with
+        // Undo after it when what it says can be undone.
+        Rectangle {
             objectName: "toast"
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: 24
             anchors.bottomMargin: Math.round(win.uiSize * 0.8) + (shelfFindBar.visible ? shelfFindBar.height : 0)
             visible: win.toast !== "" && !backend.open && backend.error === ""
-            text: win.toast
-            color: theme.accent
-            // On the page's own color, as the shelves run down under it.
-            leftPadding: 12
-            rightPadding: 12
-            topPadding: 6
-            bottomPadding: 6
-            background: Rectangle {
-                color: theme.background
-                radius: Math.min(6, theme.radius)
-                border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+            width: toastRow.implicitWidth
+            height: toastRow.implicitHeight
+            color: theme.background
+            radius: Math.min(6, theme.radius)
+            border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+            Row {
+                id: toastRow
+                Label {
+                    text: win.toast
+                    color: win.undo ? theme.foreground : theme.accent
+                    leftPadding: 12
+                    rightPadding: 12
+                    topPadding: 6
+                    bottomPadding: 6
+                }
+                Label {
+                    objectName: "toastUndo"
+                    visible: win.undo !== null
+                    text: qsTr("Undo")
+                    color: theme.accent
+                    font.weight: Font.DemiBold
+                    rightPadding: 12
+                    topPadding: 6
+                    bottomPadding: 6
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text
+                    Accessible.onPressAction: win.undoLast()
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.undoLast()
+                    }
+                }
             }
         }
     }
