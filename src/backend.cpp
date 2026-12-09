@@ -871,7 +871,8 @@ void Backend::forgetPath(const QString &path) {
         return path.startsWith(QDir::cleanPath(folder) + '/');
     });
     if (watched && QFileInfo::exists(path))
-        *it = Entry{path, it->title, it->author, it->kind, 0, it->sections, 0, 0, -1, {}, {}, false, 0, -1, it->added, true};
+        *it = Entry{path, it->title, it->author, it->kind, 0, it->sections, 0, 0, -1, {}, {}, false, 0, -1, it->added, true,
+                    {}, {}, {}, 0, {}, 0, {}};
     else
         m_library.erase(it);
     libraryEdited();
@@ -1242,7 +1243,8 @@ void Backend::scanFolders() {
                            : suffix.startsWith("cb") ? "comic" : suffix == "txt" ? "text" : "markdown";
         m_library << Entry{path, Book::titleFromFileName(path), {}, kind, 0, 0, 0, 0, -1, {}, {}, false, 0, -1,
                            info.birthTime().isValid() ? info.birthTime().toMSecsSinceEpoch()
-                                                      : info.lastModified().toMSecsSinceEpoch(), false};
+                                                      : info.lastModified().toMSecsSinceEpoch(), false,
+                           {}, {}, {}, 0, {}, 0, {}};
         changed = true;
     }
     const qsizetype before = m_library.size();
