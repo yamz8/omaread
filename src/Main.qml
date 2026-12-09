@@ -1180,9 +1180,12 @@ ApplicationWindow {
         sequence: "M"
         enabled: win.shelfKeys && win.shelf.length > 0
         onActivated: {
+            // Read before the change: the book is the library's own entry,
+            // and reads as changed once it is.
             const book = win.shelfBook()
-            backend.setFinished(book.path, !book.finished)
-            win.say(book.finished ? qsTr("Not finished") : qsTr("Finished"))
+            const finished = !book.finished
+            backend.setFinished(book.path, finished)
+            win.say(finished ? qsTr("Finished") : qsTr("Not finished"))
         }
     }
     Shortcut { sequence: "S"; enabled: win.shelfKeys; onActivated: win.nextSort() }
@@ -1554,8 +1557,9 @@ ApplicationWindow {
                                 height: visible ? implicitHeight : 0
                                 onTriggered: {
                                     const book = shelfMenu.book
-                                    backend.setFinished(book.path, !book.finished)
-                                    win.say(book.finished ? qsTr("Not finished") : qsTr("Finished"))
+                                    const finished = !book.finished
+                                    backend.setFinished(book.path, finished)
+                                    win.say(finished ? qsTr("Finished") : qsTr("Not finished"))
                                 }
                             }
                             MenuItem {

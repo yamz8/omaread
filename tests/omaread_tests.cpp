@@ -3390,6 +3390,18 @@ private slots:
         QTest::keyClick(window, Qt::Key_Right);
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(shelf->property("currentIndex").toInt(), 2);
+        // M marks the book finished, or not, and says which it now is.
+        const auto finishedNow = [&] {
+            const QString path = window->property("shelf").toList()[2].toMap().value("path").toString();
+            for (const QVariant &book : backend.library())
+                if (book.toMap().value("path").toString() == path)
+                    return book.toMap().value("finished").toBool();
+            return false;
+        };
+        for (int i = 0; i < 2; ++i) {
+            QTest::keyClick(window, Qt::Key_M);
+            QCOMPARE(window->property("toast").toString(), QString(finishedNow() ? "Finished" : "Not finished"));
+        }
         // V shows a list, S another order, Tab other books, / a search.
         QTest::keyClick(window, Qt::Key_V);
         QCOMPARE(backend.libraryView(), QString("list"));
