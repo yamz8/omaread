@@ -1682,6 +1682,120 @@ private slots:
         QTRY_COMPARE(backend.chapterLabel(), QString("Chapter II"));
     }
 
+    void contentsShowWhatNumberedChaptersBegin() {
+        // The heading again, and a short line, are passed over; a long first
+        // line is cut at a word, without the mark it stopped on.
+        QCOMPARE(Backend::openingWords("V\n\nThat same evening there was an animated discussion among the staff."),
+                 QString("That same evening there was an animated…"));
+        QCOMPARE(Backend::openingWords("Chapter III\nIt rained all day long."), QString("It rained all day long."));
+        QCOMPARE(Backend::openingWords("XII\nOne, two, three, four, five, six, seven, eight, nine."),
+                 QString("One, two, three, four, five, six, seven…"));
+        QCOMPARE(Backend::openingWords(""), QString());
+
+        QTemporaryDir dir, files;
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QSignalSpy refreshed(&backend, &Backend::tocChanged);
+        backend.openFile(writeText(files.filePath("parts.md"),
+                                   "# Prologue\n\nA word before.\n\n# Part One\n\n## I\n\nIt was a dark and stormy night in the town.\n\n"
+                                   "## II\n\nThe morning came grey and cold over the hills.\n\n# Part Two\n\n"
+                                   "## III\n\nNobody in the village spoke of it again.\n\n## IV: The Last\n\nAnd so it ended.\n"));
+        QTRY_VERIFY(backend.isOpen());
+        QVariantList toc = backend.toc();
+        QCOMPARE(toc.size(), 7);
+        // Each entry knows the part it is in, and a part how many chapters it holds.
+        QCOMPARE(toc[2].toMap().value("parent").toInt(), 1);
+        QCOMPARE(toc[1].toMap().value("parent").toInt(), -1);
+        QCOMPARE(toc[1].toMap().value("chapters").toInt(), 2);
+        QCOMPARE(toc[2].toMap().value("chapters").toInt(), 0);
+        QCOMPARE(toc[2].toMap().value("number").toString(), QString("I"));
+        QCOMPARE(toc[6].toMap().value("number").toString(), QString());
+        // What a chapter named only by its number begins with arrives after
+        // the book, with its text; a named one needs none.
+        QTRY_COMPARE(backend.toc()[2].toMap().value("opening").toString(),
+                     QString("It was a dark and stormy night in the…"));
+        // Told twice: with the book, and with its chapters' words.
+        QVERIFY(refreshed.count() >= 2);
+        toc = backend.toc();
+        QCOMPARE(toc[5].toMap().value("opening").toString(), QString("Nobody in the village spoke of it again."));
+        QCOMPARE(toc[6].toMap().value("opening").toString(), QString());
+        QCOMPARE(toc[2].toMap().value("title").toString(), QString("Chapter I"));
+    }
+
+    void windowFoldsThePartsNotBeingRead() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.setTransition("none");
+
+        backend.openFile(writeText(files.filePath("parts.md"),
+                                   "# Prologue\n\nA word before.\n\n# Part One\n\n## I\n\nIt was a dark and stormy night in the town.\n\n"
+                                   "## II\n\nThe morning came grey and cold over the hills.\n\n# Part Two\n\n"
+                                   "## III\n\nNobody in the village spoke of it again.\n\n## IV: The Last\n\nAnd so it ended.\n"));
+        QTRY_VERIFY(backend.isOpen());
+        const int third = backend.toc()[5].toMap().value("section").toInt();
+        backend.goToEntry(5);
+        QTRY_COMPARE(backend.section(), third);
+
+        // Open on the chapter being read, in the part it is in; the part
+        // before is one line.
+        auto *contents = window->findChild<QObject *>("contents");
+        auto *chapters = window->findChild<QObject *>("chapters");
+        QTest::keyClick(window, Qt::Key_T);
+        QTRY_VERIFY(contents->property("opened").toBool());
+        // Prologue, Part One folded, Part Two, III, IV.
+        QCOMPARE(chapters->property("count").toInt(), 5);
+        QCOMPARE(chapters->property("currentIndex").toInt(), 3);
+        // Up to the folded part; Right opens it out, and Left folds it again.
+        QTest::keyClick(window, Qt::Key_Up);
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(chapters->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(chapters->property("count").toInt(), 7);
+        QCOMPARE(chapters->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(chapters->property("count").toInt(), 5);
+        QCOMPARE(chapters->property("currentIndex").toInt(), 1);
+        // Enter on a folded part opens it rather than going there.
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(chapters->property("count").toInt(), 7);
+        QVERIFY(contents->property("visible").toBool());
+        QCOMPARE(backend.section(), third);
+        // On a chapter, Enter goes to it.
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!contents->property("visible").toBool());
+        QCOMPARE(backend.section(), backend.toc()[2].toMap().value("section").toInt());
+        // Opened again, it folds to where the reader now is.
+        QTest::keyClick(window, Qt::Key_T);
+        QTRY_VERIFY(contents->property("opened").toBool());
+        QCOMPARE(chapters->property("count").toInt(), 5);
+        QCOMPARE(chapters->property("currentIndex").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!contents->property("visible").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
     void windowFadesToANewTheme() {
         QTemporaryDir dir;
         QVERIFY(QDir(dir.path()).mkpath("theme"));

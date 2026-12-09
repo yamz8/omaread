@@ -41,7 +41,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString kind READ kind NOTIFY bookChanged)
     Q_PROPERTY(bool paged READ paged NOTIFY bookChanged)
     Q_PROPERTY(int sectionCount READ sectionCount NOTIFY bookChanged)
-    Q_PROPERTY(QVariantList toc READ toc NOTIFY bookChanged)
+    Q_PROPERTY(QVariantList toc READ toc NOTIFY tocChanged)
     Q_PROPERTY(QVariantList aspects READ aspects NOTIFY bookChanged)
     Q_PROPERTY(int textFormat READ textFormat NOTIFY bookChanged)
     Q_PROPERTY(QUrl baseUrl READ baseUrl NOTIFY bookChanged)
@@ -319,6 +319,9 @@ public:
     static QStringList highlightColors() { return {"yellow", "green", "blue", "pink"}; }
     // Where the library is kept, for the commands, which read it as it is.
     static QString stateFile();
+    // What a chapter named only by its number begins with, from its text:
+    // the first line that isn't the heading, cut at a word to about a line.
+    static QString openingWords(const QString &plain);
     Q_INVOKABLE void removeBookmark(int index);
     Q_INVOKABLE bool goBack();
     Q_INVOKABLE bool goForward();
@@ -381,6 +384,8 @@ signals:
     void errorChanged();
     void passwordChanged();
     void bookChanged();
+    // A new book's contents, or the opening words of its chapters, found after it.
+    void tocChanged();
     void sectionChanged();
     void textChanged();
     void positionChanged();
@@ -462,6 +467,9 @@ private:
     QList<Entry> m_library;
     std::shared_ptr<OpenBook> m_open = std::make_shared<OpenBook>();
     std::shared_ptr<Book> m_book;
+    // By contents entry, for those named only by a number; found after the
+    // book opens, with its text.
+    QStringList m_openings;
     int m_nextId = 1;
     int m_generation = 0;
     bool m_loading = false;

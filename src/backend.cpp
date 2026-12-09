@@ -13,6 +13,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QQuickTextDocument>
@@ -70,6 +71,7 @@ Backend::Backend(const QString &stateDirectory, FilePicker *picker, QObject *par
     connect(this, &Backend::bookmarksChanged, this, &Backend::notebookChanged);
     connect(this, &Backend::highlightsChanged, this, &Backend::notebookChanged);
     connect(this, &Backend::bookChanged, this, &Backend::notebookChanged);
+    connect(this, &Backend::bookChanged, this, &Backend::tocChanged);
     m_scanTimer.setSingleShot(true);
     m_scanTimer.setInterval(400);
     connect(&m_scanTimer, &QTimer::timeout, this, &Backend::scanFolders);
@@ -370,22 +372,77 @@ void Backend::cancelPassword() {
 // A chapter a book names by its number alone, "I" or "12", is called
 // "Chapter I" where it's shown, as a printed book's heading does; the book's
 // own contents keep their words otherwise.
-static QString chapterTitle(const QString &title) {
+// A chapter's number, when that is all its name is: "V", "12." or "XIV".
+static QString bareNumber(const QString &title) {
     static const QRegularExpression bare(QStringLiteral("^([IVXLCDM]+|[0-9]+)\\.?$"));
     const QRegularExpressionMatch match = bare.match(title.trimmed());
-    return match.hasMatch() ? Backend::tr("Chapter %1").arg(match.captured(1)) : title;
+    return match.hasMatch() ? match.captured(1) : QString();
+}
+
+static QString chapterTitle(const QString &title) {
+    const QString number = bareNumber(title);
+    return number.isEmpty() ? title : Backend::tr("Chapter %1").arg(number);
+}
+
+QString Backend::openingWords(const QString &plain) {
+    static const QRegularExpression breaks(QStringLiteral("[\\n\\x{2028}\\x{2029}]"));
+    constexpr int longest = 40;
+    int skipped = 0;
+    for (const QString &raw : plain.split(breaks, Qt::SkipEmptyParts)) {
+        const QString line = raw.simplified();
+        if (line.isEmpty())
+            continue;
+        // The heading as the chapter prints it, its number alone or with a
+        // word or two, comes first, and isn't what it begins with.
+        const QStringList words = line.split(' ');
+        if (words.size() < 4 && ++skipped <= 3)
+            continue;
+        if (line.size() <= longest)
+            return line;
+        QString cut;
+        for (const QString &word : words) {
+            if (!cut.isEmpty() && cut.size() + 1 + word.size() > longest)
+                break;
+            cut += (cut.isEmpty() ? QString() : QStringLiteral(" ")) + word;
+        }
+        // Without a mark ended on before the ellipsis.
+        while (!cut.isEmpty() && QStringLiteral(",;:—–-").contains(cut.back()))
+            cut.chop(1);
+        return cut + QChar(0x2026);
+    }
+    return {};
 }
 
 QVariantList Backend::toc() const {
     QVariantList list;
-    if (m_book)
-        for (const TocEntry &entry : m_book->toc)
-            list << QVariantMap{{"title", chapterTitle(entry.title)},
-                                {"section", entry.section},
-                                {"depth", entry.depth},
-                                // Title pages and the like, which progress doesn't count.
-                                {"front", entry.section >= 0 && entry.section < m_book->reading.size()
-                                              && !m_book->reading[entry.section]}};
+    if (!m_book)
+        return list;
+    const QList<TocEntry> &toc = m_book->toc;
+    for (int i = 0; i < toc.size(); ++i) {
+        const TocEntry &entry = toc[i];
+        // The entry it sits under, and, for one with entries under it, how
+        // many chapters it holds: those with none under them in turn.
+        int parent = -1;
+        for (int j = i - 1; j >= 0; --j)
+            if (toc[j].depth < entry.depth) {
+                parent = j;
+                break;
+            }
+        int chapters = 0;
+        for (int j = i + 1; j < toc.size() && toc[j].depth > entry.depth; ++j)
+            if (j + 1 >= toc.size() || toc[j + 1].depth <= toc[j].depth)
+                ++chapters;
+        list << QVariantMap{{"title", chapterTitle(entry.title)},
+                            {"number", bareNumber(entry.title)},
+                            {"opening", i < m_openings.size() ? m_openings[i] : QString()},
+                            {"section", entry.section},
+                            {"depth", entry.depth},
+                            {"parent", parent},
+                            {"chapters", chapters},
+                            // Title pages and the like, which progress doesn't count.
+                            {"front", entry.section >= 0 && entry.section < m_book->reading.size()
+                                          && !m_book->reading[entry.section]}};
+    }
     return list;
 }
 
@@ -729,6 +786,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         save();
 
     m_book = result.book;
+    m_openings.clear();
     m_open->set(m_book);
     m_section = 0;
     m_position = 0;
@@ -773,8 +831,42 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         if (m_library[i].opened > 0 && ++opened > maxOpened && m_library[i].added == 0)
             m_library.removeAt(i--);
     saveCover(m_book);
-    // Ready for a search before one is asked for.
-    QThreadPool::globalInstance()->start([book = m_book] { book->preparePlainText(); }, -1);
+    // Ready for a search before one is asked for; and, from the same text,
+    // what each chapter named only by its number begins with, for the
+    // contents. Only where the section begins with the chapter: shared with
+    // the parts it is in, their headings come first and are passed over;
+    // starting partway through, or shared with another chapter, it would
+    // show another's words.
+    QThreadPool::globalInstance()->start([book = m_book, self = QPointer<Backend>(this)] {
+        book->preparePlainText();
+        const QList<TocEntry> &toc = book->toc;
+        const auto beginsSection = [&toc](int i) {
+            if (!toc[i].fragment.isEmpty())
+                return false;
+            int depth = toc[i].depth;
+            for (int j = i - 1; j >= 0 && toc[j].section == toc[i].section; --j) {
+                if (toc[j].depth >= depth)
+                    return false;
+                depth = toc[j].depth;
+            }
+            return i + 1 >= toc.size() || toc[i + 1].section != toc[i].section;
+        };
+        QStringList openings;
+        bool any = false;
+        for (int i = 0; i < toc.size(); ++i) {
+            const TocEntry &entry = toc[i];
+            openings << (beginsSection(i) && !bareNumber(entry.title).isEmpty()
+                             ? openingWords(book->plainText(entry.section)) : QString());
+            any = any || !openings.last().isEmpty();
+        }
+        if (any)
+            QMetaObject::invokeMethod(qApp, [self, book, openings] {
+                if (self && self->m_book == book) {
+                    self->m_openings = openings;
+                    emit self->tocChanged();
+                }
+            }, Qt::QueuedConnection);
+    }, -1);
     scheduleSave();
 
     setTarget(-1);

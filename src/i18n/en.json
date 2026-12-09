@@ -12,6 +12,10 @@
     "one": "%Ln book",
     "other": "%Ln books"
   },
+  "%Ln chapters": {
+    "one": "%Ln chapter",
+    "other": "%Ln chapters"
+  },
   "%Ln finished this year": {
     "one": "%Ln finished this year",
     "other": "%Ln finished this year"
