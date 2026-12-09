@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 
 // A book taken off the shelf and opened: it comes out from where it stood,
 // turning to show its cover as it comes to the middle, the cover swings
@@ -33,12 +34,21 @@ Item {
     readonly property bool away: running && !landing
     property url still: ""
     property real stillColumn: 0
+    // The book's spine as it stood, a picture of it, and how thick it is for
+    // the cover's width: the book is carried with it, turning from it to its
+    // cover and back, as it turns on the shelf.
+    property url spineArt: ""
+    property string spineOf: ""
+    property real spineRatio: 0
+    // Drawn flat with a clear rim, then turned: the rim is what lets a
+    // turned edge come out smooth rather than in steps.
+    readonly property int rim: 2
     readonly property real textWidth: closing ? stillColumn : column
 
     visible: running
     z: 100
 
-    function start(book, from, angle) {
+    function start(book, from, angle, spine, ratio) {
         opening.book = book
         opening.from = from
         opening.fromAngle = angle
@@ -46,7 +56,32 @@ Item {
         opening.waiting = false
         opening.opacity = 1
         flying.opacity = 1
-        motion.restart()
+        // Placed where it stands before anything is drawn, so the first
+        // frame is the book on the shelf, not wherever it last went.
+        flying.x = from.x; flying.y = from.y; flying.width = from.width; flying.height = from.height
+        turn.angle = angle; hinge.angle = 0; cover.opacity = 1; dim.opacity = 0
+        // Off once its spine is pictured, a frame or so: without one, at once.
+        if (!takeSpine(book, spine, ratio, () => motion.restart()))
+            motion.restart()
+    }
+    // A picture of the spine as it stands, at the screen's own sharpness;
+    // then done(). False if there is none to be had.
+    function takeSpine(book, spine, ratio, done) {
+        if (!spine) {
+            if (spineOf !== book.path)
+                spineArt = ""
+            return false
+        }
+        // Another book's spine is no picture of this one's.
+        if (spineOf !== book.path)
+            spineArt = ""
+        spineRatio = ratio
+        const scale = Window.window ? Window.window.devicePixelRatio : 1
+        return spine.grabToImage(result => {
+            spineArt = result.url
+            spineOf = book.path
+            done()
+        }, Qt.size(Math.ceil(spine.width * scale), Math.ceil(spine.height * scale)))
     }
 
     // The book put back: the page as it's left shrinks into the book in the
@@ -68,7 +103,7 @@ Item {
             flying.width = opening.width; flying.height = opening.height
             turn.angle = 0
             hinge.angle = -165
-            front.opacity = 0
+            cover.opacity = 0
             dim.opacity = 1
             opening.opacity = 1
             flying.opacity = 1
@@ -92,6 +127,9 @@ Item {
         if (at) {
             to = at.rect
             toAngle = at.angle
+            // Its spine afresh, as it now stands, in time for it to turn into view.
+            if (at.spine)
+                takeSpine(opening.book, at.spine, at.spineRatio, () => {})
         } else {
             to = Qt.rect((width - endWidth * 0.8) / 2, (height - endHeight * 0.8) / 2, endWidth * 0.8, endHeight * 0.8)
             toAngle = 0
@@ -107,7 +145,7 @@ Item {
             NumberAnimation { target: flying; property: "height"; to: opening.endHeight; duration: 300; easing.type: Easing.InOutCubic }
             SequentialAnimation {
                 PauseAnimation { duration: 140 }
-                NumberAnimation { target: front; property: "opacity"; to: 1; duration: 160 }
+                NumberAnimation { target: cover; property: "opacity"; to: 1; duration: 160 }
             }
         }
         // The cover swings shut.
@@ -148,75 +186,149 @@ Item {
 
     Item {
         id: flying
-        transform: Rotation {
-            id: turn
-            // About the spine's edge, as it turned on the shelf.
-            origin.x: 0
-            origin.y: flying.height / 2
-            axis { x: 0; y: 1; z: 0 }
-        }
 
-        // The page under the cover: the reading view itself, at the scale of
-        // the book in hand, a book's width of it about the middle. Grown to the
-        // window's size it is the window, so the book takes over unseen.
-        Rectangle {
-            anchors.fill: parent
-            color: theme.background
-            border.color: win.edge
-            border.width: flying.width < opening.width - 1 ? 1 : 0
-            radius: flying.width < opening.width - 1 ? Math.min(4, theme.radius) : 0
-            clip: true
-            // In the book's hand, as much of the window as holds its lines,
-            // at the book's shape; grown to the window, all of it. The scale
-            // goes from one to the other as the page grows, so it keeps its
-            // shape throughout.
-            id: page
-            readonly property real first: Math.min(opening.width, Math.max(opening.endHeight > 0 ? opening.endWidth * opening.height / opening.endHeight : 0,
-                                                                            opening.textWidth))
-            readonly property real small: opening.endWidth / Math.max(1, first)
-            readonly property real grown: Math.max(0, Math.min(1, (flying.width - opening.endWidth) / Math.max(1, opening.width - opening.endWidth)))
-            readonly property real zoom: small + (1 - small) * grown
-            ShaderEffectSource {
-                anchors.fill: parent
-                visible: opening.opened && opening.reader !== null
-                sourceItem: visible ? opening.reader : null
-                live: true
-                hideSource: false
-                readonly property real wide: flying.width / Math.max(0.001, page.zoom)
-                sourceRect: Qt.rect((opening.width - wide) / 2, 0, wide, flying.height / Math.max(0.001, page.zoom))
+        // The spine, at the cover's left edge, turned a right angle from it:
+        // facing the room as the book stands, edge on as its cover does.
+        // Both turn about the edge they share, so they meet there exactly.
+        Item {
+            id: spineFace
+            readonly property real thick: flying.width * opening.spineRatio
+            visible: opening.spineArt !== "" && thick >= 1
+            x: -thick - opening.rim
+            y: -opening.rim
+            width: thick + 2 * opening.rim
+            height: flying.height + 2 * opening.rim
+            layer.enabled: visible
+            layer.smooth: true
+            transform: Rotation {
+                origin.x: spineFace.width - opening.rim
+                origin.y: spineFace.height / 2
+                axis { x: 0; y: 1; z: 0 }
+                angle: turn.angle - 90
             }
-            // Closing, the page as it was left, at the same scale.
             Image {
-                visible: opening.closing && opening.still !== ""
-                source: opening.still
-                x: Math.round((flying.width - opening.width * page.zoom) / 2)
-                width: opening.width * page.zoom
-                height: opening.height * page.zoom
+                x: opening.rim
+                y: opening.rim
+                width: spineFace.thick
+                height: flying.height
+                source: opening.spineArt
                 smooth: true
+                mipmap: true
             }
         }
 
-        BookCover {
-            id: front
+        // The book's body: the page, and the cover over it, turning about
+        // the spine's edge, as it turned on the shelf.
+        Item {
+            id: body
             width: flying.width
             height: flying.height
-            showsProgress: false
-            book: opening.book
-            // Fades as one, or its art would show through its inside.
-            layer.enabled: opening.running
             transform: Rotation {
-                id: hinge
+                id: turn
                 origin.x: 0
-                origin.y: front.height / 2
+                origin.y: body.height / 2
                 axis { x: 0; y: 1; z: 0 }
             }
-            // Past square, it shows its inside, plain.
+
+            // The page under the cover: the reading view itself, at the scale of
+            // the book in hand, a book's width of it about the middle. Grown to
+            // the window's size it is the window, so the book takes over unseen.
+            // Only there while the cover is open; shut, the cover hides it, and
+            // its edge would only show round the cover's.
+            Rectangle {
+                id: page
+                anchors.fill: parent
+                visible: hinge.angle < -0.5 || flying.width > opening.endWidth + 1
+                color: theme.background
+                radius: inHand ? Math.min(4, theme.radius) : 0
+                clip: true
+                readonly property bool inHand: flying.width < opening.width - 1
+                // In the book's hand, as much of the window as holds its lines,
+                // at the book's shape; grown to the window, all of it. The scale
+                // goes from one to the other as the page grows, so it keeps its
+                // shape throughout.
+                readonly property real first: Math.min(opening.width, Math.max(opening.endHeight > 0 ? opening.endWidth * opening.height / opening.endHeight : 0,
+                                                                                opening.textWidth))
+                readonly property real small: opening.endWidth / Math.max(1, first)
+                readonly property real grown: Math.max(0, Math.min(1, (flying.width - opening.endWidth) / Math.max(1, opening.width - opening.endWidth)))
+                readonly property real zoom: small + (1 - small) * grown
+                // Where the window's lines are wider than the book's shape,
+                // the window stands in it with room above and below, as a
+                // page has its margins, rather than all of the room below.
+                readonly property real drop: Math.max(0, (flying.height - opening.height * zoom) / 2)
+                ShaderEffectSource {
+                    anchors.fill: parent
+                    visible: opening.opened && opening.reader !== null
+                    sourceItem: visible ? opening.reader : null
+                    live: true
+                    hideSource: false
+                    readonly property real wide: flying.width / Math.max(0.001, page.zoom)
+                    sourceRect: Qt.rect((opening.width - wide) / 2, -page.drop / Math.max(0.001, page.zoom),
+                                        wide, flying.height / Math.max(0.001, page.zoom))
+                }
+                // Closing, the page as it was left, at the same scale.
+                Image {
+                    visible: opening.closing && opening.still !== ""
+                    source: opening.still
+                    x: Math.round((flying.width - opening.width * page.zoom) / 2)
+                    y: Math.round(page.drop)
+                    width: opening.width * page.zoom
+                    height: opening.height * page.zoom
+                    smooth: true
+                    mipmap: true
+                }
+            }
+            // The page's edge, over all of it, so nothing on it covers a side.
             Rectangle {
                 anchors.fill: parent
-                visible: hinge.angle < -90 || hinge.angle > 90
-                color: win.panel
+                visible: page.visible && page.inHand
+                color: "transparent"
+                radius: page.radius
                 border.color: win.edge
-                radius: Math.min(4, theme.radius)
+                antialiasing: true
+            }
+
+            // The cover, swinging open about the spine. Drawn flat, rim and
+            // all, and then swung, so its edges and its picture's turn
+            // smoothly; and it fades as one.
+            Item {
+                id: cover
+                x: -opening.rim
+                y: -opening.rim
+                width: flying.width + 2 * opening.rim
+                height: flying.height + 2 * opening.rim
+                layer.enabled: opening.running
+                layer.smooth: true
+                transform: Rotation {
+                    id: hinge
+                    origin.x: opening.rim
+                    origin.y: cover.height / 2
+                    axis { x: 0; y: 1; z: 0 }
+                }
+                readonly property bool inside: hinge.angle < -90 || hinge.angle > 90
+                BookCover {
+                    id: front
+                    x: opening.rim
+                    y: opening.rim
+                    width: flying.width
+                    height: flying.height
+                    showsProgress: false
+                    book: opening.book
+                    // Past square only its inside shows: the picture is put
+                    // away, or its edge would show round the inside's.
+                    visible: !cover.inside
+                }
+                // Its inside, plain.
+                Rectangle {
+                    x: opening.rim
+                    y: opening.rim
+                    width: flying.width
+                    height: flying.height
+                    visible: cover.inside
+                    color: win.panel
+                    border.color: win.edge
+                    radius: Math.min(4, theme.radius)
+                }
             }
         }
     }
@@ -233,7 +345,7 @@ Item {
             NumberAnimation { target: flying; property: "height"; from: opening.from.height; to: opening.endHeight; duration: 420; easing.type: Easing.OutCubic }
             NumberAnimation { target: turn; property: "angle"; from: opening.fromAngle; to: 0; duration: 420; easing.type: Easing.OutCubic }
             NumberAnimation { target: hinge; property: "angle"; to: 0; duration: 0 }
-            NumberAnimation { target: front; property: "opacity"; to: 1; duration: 0 }
+            NumberAnimation { target: cover; property: "opacity"; to: 1; duration: 0 }
             // The shelf gives way entirely, so the book behind isn't seen early.
             NumberAnimation { target: dim; property: "opacity"; from: 0; to: 1; duration: 420 }
         }
@@ -282,7 +394,7 @@ Item {
             NumberAnimation { target: flying; property: "y"; to: 0; duration: 300; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "width"; to: opening.width; duration: 300; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "height"; to: opening.height; duration: 300; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: front; property: "opacity"; to: 0; duration: 160 }
+            NumberAnimation { target: cover; property: "opacity"; to: 0; duration: 160 }
             NumberAnimation { target: dim; property: "opacity"; to: 1; duration: 300 }
         }
         // Over the book itself, now the same picture; gone at once.

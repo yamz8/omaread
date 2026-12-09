@@ -491,7 +491,7 @@ ApplicationWindow {
         const shown = shelfView === bookshelf ? bookshelf.currentBook() : null
         if (shown && backend.transition !== "none" && book.exists) {
             const from = shown.coverPlace(opening)
-            opening.start(book, from.rect, from.angle)
+            opening.start(book, from.rect, from.angle, from.spine, from.spineRatio)
         } else {
             backend.openFile(book.path)
         }

@@ -547,9 +547,12 @@ Flickable {
 
             // Its cover, square to the reader, where it stands now and how far
             // it's turned: the opening takes the book up from just there.
+            // Also the spine, for the book to be carried off with it, and how
+            // thick it is for the cover's width.
             function coverPlace(target) {
                 const at = box.mapToItem(target, front.x, front.y, front.width, front.height)
-                return { rect: Qt.rect(at.x, at.y, at.width, at.height), angle: 90 - angle }
+                return { rect: Qt.rect(at.x, at.y, at.width, at.height), angle: 90 - angle,
+                         spine: spine, spineRatio: spine.width / Math.max(1, front.width) }
             }
 
             // Spine and cover meet at the hinge, the corner nearest the eye;
