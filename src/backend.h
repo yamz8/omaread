@@ -286,6 +286,10 @@ public:
     // opening animation loads the book as it flies and takes it in once it
     // has landed.
     Q_INVOKABLE void holdOpening(bool hold);
+    // While held, the chapters' opening words, found after the book has
+    // opened, wait to be told to the contents, which rebuilding stops the
+    // window a moment: the opening animation holds them until it is done.
+    Q_INVOKABLE void holdContents(bool hold);
     Q_INVOKABLE void goToEntry(int tocIndex);
     // Follows a link inside the book, and says whether it was one.
     Q_INVOKABLE bool followLink(const QString &link);
@@ -469,6 +473,8 @@ private:
     };
     bool m_holding = false;
     std::optional<Held> m_held;
+    bool m_contentsHeld = false;
+    bool m_contentsWaiting = false;
     void setProblem(Problem problem, const QString &detail = {});
     void setTarget(int target);
     void updateText();

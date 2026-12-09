@@ -769,6 +769,14 @@ void Backend::holdOpening(bool hold) {
     }
 }
 
+void Backend::holdContents(bool hold) {
+    m_contentsHeld = hold;
+    if (!hold && m_contentsWaiting) {
+        m_contentsWaiting = false;
+        emit tocChanged();
+    }
+}
+
 void Backend::loaded(int generation, const QString &path, const Loaded &result) {
     // Only the most recent request counts; an earlier one finishing late is dropped.
     if (generation != m_generation)
@@ -804,6 +812,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
 
     m_book = result.book;
     m_openings.clear();
+    m_contentsWaiting = false;
     m_open->set(m_book);
     m_section = 0;
     m_position = 0;
@@ -891,7 +900,10 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
             QMetaObject::invokeMethod(qApp, [self, book, openings] {
                 if (self && self->m_book == book) {
                     self->m_openings = openings;
-                    emit self->tocChanged();
+                    if (self->m_contentsHeld)
+                        self->m_contentsWaiting = true;
+                    else
+                        emit self->tocChanged();
                 }
             }, Qt::QueuedConnection);
     }, -1);

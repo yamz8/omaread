@@ -1705,6 +1705,27 @@ private slots:
         QTRY_VERIFY(backend.isOpen());
     }
 
+    void contentsHeldWaitUntilLetGo() {
+        QTemporaryDir dir, files;
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        // Held, the chapters' opening words are found but not told.
+        backend.holdContents(true);
+        QSignalSpy refreshed(&backend, &Backend::tocChanged);
+        backend.openFile(writeText(files.filePath("held.md"),
+                                   "# I\n\nIt was a dark and stormy night in the town.\n\n"
+                                   "# II\n\nThe morning came grey and cold over the hills.\n"));
+        QTRY_VERIFY(backend.isOpen());
+        QTRY_VERIFY(backend.toc().first().toMap().value("opening").toString() != QString());
+        QTest::qWait(100);
+        const int told = refreshed.count();
+        // Let go, they are told once.
+        backend.holdContents(false);
+        QCOMPARE(refreshed.count(), told + 1);
+        backend.holdContents(false);
+        QCOMPARE(refreshed.count(), told + 1);
+    }
+
     void contentsShowWhatNumberedChaptersBegin() {
         // The heading again, and a short line, are passed over; a long first
         // line is cut at a word, without the mark it stopped on.
