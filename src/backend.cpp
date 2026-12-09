@@ -760,10 +760,23 @@ void Backend::openFile(const QString &path, const QString &password) {
     }));
 }
 
+void Backend::holdOpening(bool hold) {
+    m_holding = hold;
+    if (!hold && m_held) {
+        const Held held = *m_held;
+        m_held.reset();
+        loaded(held.generation, held.path, held.result);
+    }
+}
+
 void Backend::loaded(int generation, const QString &path, const Loaded &result) {
     // Only the most recent request counts; an earlier one finishing late is dropped.
     if (generation != m_generation)
         return;
+    if (m_holding) {
+        m_held = Held{generation, path, result};
+        return;
+    }
     m_loading = false;
     emit loadingChanged();
     if (!result.book) {

@@ -2663,7 +2663,8 @@ ApplicationWindow {
 
         BusyIndicator {
             anchors.centerIn: parent
-            running: backend.loading
+            // Not over a book being opened: it loads as it flies.
+            running: backend.loading && !opening.running
             visible: running
         }
 

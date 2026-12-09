@@ -4,6 +4,8 @@
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QObject>
+
+#include <optional>
 #include <QRectF>
 #include <QSet>
 #include <QTimer>
@@ -279,6 +281,11 @@ public:
     Q_INVOKABLE void pickFile();
     Q_INVOKABLE void close();
     Q_INVOKABLE void goTo(int section, double position = 0);
+    // While held, a book that has finished loading waits to be taken in,
+    // which can stop the window a moment, until let go: the library's
+    // opening animation loads the book as it flies and takes it in once it
+    // has landed.
+    Q_INVOKABLE void holdOpening(bool hold);
     Q_INVOKABLE void goToEntry(int tocIndex);
     // Follows a link inside the book, and says whether it was one.
     Q_INVOKABLE bool followLink(const QString &link);
@@ -454,6 +461,14 @@ private:
     };
 
     void loaded(int generation, const QString &path, const Loaded &result);
+    // A book loaded while held, kept until let go.
+    struct Held {
+        int generation = 0;
+        QString path;
+        Loaded result;
+    };
+    bool m_holding = false;
+    std::optional<Held> m_held;
     void setProblem(Problem problem, const QString &detail = {});
     void setTarget(int target);
     void updateText();

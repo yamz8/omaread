@@ -1682,6 +1682,29 @@ private slots:
         QTRY_COMPARE(backend.chapterLabel(), QString("Chapter II"));
     }
 
+    void aBookLoadedWhileHeldWaitsToBeTakenIn() {
+        QTemporaryDir dir, files;
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        const QString path = writeText(files.filePath("held.md"), "# One\n\nWords.\n");
+        // Held, it loads but isn't taken in: the window doesn't change.
+        backend.holdOpening(true);
+        backend.openFile(path);
+        QVERIFY(backend.loading());
+        QTest::qWait(300);
+        QVERIFY(!backend.isOpen());
+        // Let go, it is.
+        backend.holdOpening(false);
+        QVERIFY(backend.isOpen());
+        QVERIFY(!backend.loading());
+        // Let go before it has loaded, it is taken in as soon as it has.
+        backend.close();
+        backend.holdOpening(true);
+        backend.openFile(path);
+        backend.holdOpening(false);
+        QTRY_VERIFY(backend.isOpen());
+    }
+
     void contentsShowWhatNumberedChaptersBegin() {
         // The heading again, and a short line, are passed over; a long first
         // line is cut at a word, without the mark it stopped on.

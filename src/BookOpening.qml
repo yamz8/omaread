@@ -10,8 +10,8 @@ Item {
     id: opening
 
     readonly property bool running: motion.running || waiting || unfold.running || closing
-    // Held still in the middle while the book loads and is laid out, which
-    // can stop the window a moment: a pause on a still book, not a stutter.
+    // From when the book is asked for, as it leaves the shelf, until it is
+    // open and laid out, which is after it has landed.
     property bool waiting: false
     property var book: ({})
     // The cover's place in the window, square on, and how far it was
@@ -137,41 +137,49 @@ Item {
     }
     SequentialAnimation {
         id: fold
-        // The page shrinks back into the book.
+        // The page shrinks back into the book, and before it is done the
+        // cover is already swinging shut over it, the page going back to the
+        // book's shape under it.
         ParallelAnimation {
-            NumberAnimation { target: flying; property: "x"; to: opening.handX; duration: 300; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "y"; to: (opening.height - opening.endHeight) / 2; duration: 300; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "width"; to: opening.endWidth; duration: 300; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "height"; to: opening.endHeight; duration: 300; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "x"; to: (opening.width - opening.endWidth) / 2; duration: 440; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "y"; to: (opening.height - opening.endHeight) / 2; duration: 440; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "width"; to: opening.endWidth; duration: 440; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "height"; to: opening.endHeight; duration: 440; easing.type: Easing.InOutCubic }
             SequentialAnimation {
-                PauseAnimation { duration: 140 }
-                NumberAnimation { target: cover; property: "opacity"; to: 1; duration: 160 }
+                PauseAnimation { duration: 200 }
+                NumberAnimation { target: cover; property: "opacity"; to: 1; duration: 220 }
+            }
+            SequentialAnimation {
+                PauseAnimation { duration: 260 }
+                ParallelAnimation {
+                    NumberAnimation { target: hinge; property: "angle"; to: 0; duration: 560; easing.type: Easing.InOutCubic }
+                    NumberAnimation { target: opening; property: "widen"; to: 0; duration: 560; easing.type: Easing.InOutCubic }
+                    // Off home as the cover settles shut, rather than once it
+                    // has: its last degrees are slow, and waited for, the book
+                    // would sit still. Where it goes is known only now the
+                    // shelf is back, and an animation's ends are fixed as it
+                    // starts: so that one starts now.
+                    SequentialAnimation {
+                        PauseAnimation { duration: 300 }
+                        ScriptAction { script: { opening.home(); homing.restart() } }
+                    }
+                }
             }
         }
-        // The cover swings shut, the page going back to the book's shape
-        // under it, and the book to the middle.
-        ParallelAnimation {
-            NumberAnimation { target: hinge; property: "angle"; to: 0; duration: 480; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: opening; property: "widen"; to: 0; duration: 480; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "x"; to: (opening.width - opening.endWidth) / 2; duration: 480; easing.type: Easing.InOutCubic }
-        }
-        // Where it goes is known only now the shelf is back, and an
-        // animation's ends are fixed as it starts: so the rest starts now.
-        ScriptAction { script: { opening.home(); homing.restart() } }
     }
     // Back to the shelf, turning to stand as it stood, the shelf coming back.
     SequentialAnimation {
         id: homing
         ParallelAnimation {
-            NumberAnimation { target: flying; property: "x"; to: opening.to.x; duration: 420; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "y"; to: opening.to.y; duration: 420; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "width"; to: opening.to.width; duration: 420; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "height"; to: opening.to.height; duration: 420; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: turn; property: "angle"; to: opening.toAngle; duration: 420; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: dim; property: "opacity"; to: 0; duration: 420; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "opacity"; to: opening.lost ? 0 : 1; duration: 420; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "x"; to: opening.to.x; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "y"; to: opening.to.y; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "width"; to: opening.to.width; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "height"; to: opening.to.height; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: turn; property: "angle"; to: opening.toAngle; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: dim; property: "opacity"; to: 0; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "opacity"; to: opening.lost ? 0 : 1; duration: 480; easing.type: Easing.InOutCubic }
             SequentialAnimation {
-                PauseAnimation { duration: 330 }
+                PauseAnimation { duration: 380 }
                 ScriptAction { script: opening.landing = true }
             }
         }
@@ -186,15 +194,18 @@ Item {
         opacity: 0
     }
 
-    readonly property real endHeight: Math.round(Math.min(height * 0.62, width * 0.6))
+    // The book in hand: held well within the window, so the page filling it
+    // is the large step, and the last.
+    readonly property real endHeight: Math.round(Math.min(height * 0.45, width * 0.5))
     readonly property real endWidth: Math.round(endHeight * Math.max(0.5, Math.min(1, book.aspect > 0 ? book.aspect : 2 / 3)))
-    // The page in hand, open, at the window's shape, and where the book
-    // stands for it to be in the middle.
-    readonly property real handWidth: Math.round(endHeight * width / Math.max(1, height))
-    readonly property real handX: (width - handWidth) / 2
+
 
     Item {
         id: flying
+        // Moved over by half of what the page is wider than the cover, so
+        // the page, whatever its shape, keeps to the middle: the book's
+        // place is the cover's, and the page widens about it.
+        transform: Translate { x: -(page.width - flying.width) / 2 }
 
         // The spine, at the cover's left edge, turned a right angle from it:
         // facing the room as the book stands, edge on as its cover does.
@@ -335,29 +346,39 @@ Item {
         }
     }
 
+    // Out from the shelf to the middle, turning to face the reader: lifted
+    // off gently, gathering pace, and set down gently. The book loads as it
+    // flies, held back from the window until it has landed, so that the
+    // library behind stays as it was and taking it in can't stop the flight.
     SequentialAnimation {
         id: motion
-        // Out from the shelf to the middle, turning to face the reader.
+        ScriptAction { script: opening.take() }
         ParallelAnimation {
             NumberAnimation { target: flying; property: "x"; from: opening.from.x
-                              to: (opening.width - opening.endWidth) / 2; duration: 420; easing.type: Easing.OutCubic }
+                              to: (opening.width - opening.endWidth) / 2; duration: 480; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "y"; from: opening.from.y
-                              to: (opening.height - opening.endHeight) / 2; duration: 420; easing.type: Easing.OutCubic }
-            NumberAnimation { target: flying; property: "width"; from: opening.from.width; to: opening.endWidth; duration: 420; easing.type: Easing.OutCubic }
-            NumberAnimation { target: flying; property: "height"; from: opening.from.height; to: opening.endHeight; duration: 420; easing.type: Easing.OutCubic }
-            NumberAnimation { target: turn; property: "angle"; from: opening.fromAngle; to: 0; duration: 420; easing.type: Easing.OutCubic }
+                              to: (opening.height - opening.endHeight) / 2; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "width"; from: opening.from.width; to: opening.endWidth; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "height"; from: opening.from.height; to: opening.endHeight; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: turn; property: "angle"; from: opening.fromAngle; to: 0; duration: 480; easing.type: Easing.InOutCubic }
             NumberAnimation { target: hinge; property: "angle"; to: 0; duration: 0 }
             NumberAnimation { target: cover; property: "opacity"; to: 1; duration: 0 }
             // The shelf gives way entirely, so the book behind isn't seen early.
-            NumberAnimation { target: dim; property: "opacity"; from: 0; to: 1; duration: 420 }
+            NumberAnimation { target: dim; property: "opacity"; from: 0; to: 1; duration: 480 }
         }
-        ScriptAction { script: opening.take() }
+        ScriptAction { script: opening.land() }
     }
 
     function take() {
         waiting = true
+        backend.holdOpening(true)
         backend.openFile(book.path)
         giveUp.restart()
+    }
+    // Down in the middle, behind a dimmed library: the book, if it has come,
+    // is taken in now.
+    function land() {
+        backend.holdOpening(false)
     }
     // Open and laid out: a moment more for the page to be drawn, then on.
     function ready() {
@@ -372,6 +393,7 @@ Item {
     function abandon() {
         waiting = false
         giveUp.stop()
+        backend.holdOpening(false)
         motion.stop()
         unfold.stop()
         opened = false
@@ -383,26 +405,28 @@ Item {
         function onErrorChanged() { if (backend.error !== "") opening.abandon() }
         function onPasswordChanged() { if (backend.passwordFor !== "") opening.abandon() }
     }
-    Timer { id: settle; interval: 120; onTriggered: opening.ready() }
+    Timer { id: settle; interval: 40; onTriggered: opening.ready() }
     Timer { id: giveUp; interval: 6000; onTriggered: backend.open ? opening.ready() : opening.abandon() }
 
+    // The cover swings open, the page taking the window's shape under it;
+    // and before the cover is all the way open, the page is already growing
+    // into the window, and is the book: one motion, not three.
     SequentialAnimation {
         id: unfold
-        // The cover swings open, the page taking the window's shape under
-        // it, and the book moving over to keep the page in the middle.
         ParallelAnimation {
-            NumberAnimation { target: hinge; property: "angle"; from: 0; to: -165; duration: 520; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: opening; property: "widen"; from: 0; to: 1; duration: 520; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "x"; to: opening.handX; duration: 520; easing.type: Easing.InOutCubic }
-        }
-        // The page grows into the window, and is the book.
-        ParallelAnimation {
-            NumberAnimation { target: flying; property: "x"; to: 0; duration: 300; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "y"; to: 0; duration: 300; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "width"; to: opening.width; duration: 300; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: flying; property: "height"; to: opening.height; duration: 300; easing.type: Easing.InOutCubic }
-            NumberAnimation { target: cover; property: "opacity"; to: 0; duration: 160 }
-            NumberAnimation { target: dim; property: "opacity"; to: 1; duration: 300 }
+            NumberAnimation { target: hinge; property: "angle"; from: 0; to: -165; duration: 560; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: opening; property: "widen"; from: 0; to: 1; duration: 560; easing.type: Easing.InOutCubic }
+            SequentialAnimation {
+                PauseAnimation { duration: 380 }
+                ParallelAnimation {
+                    NumberAnimation { target: flying; property: "x"; to: 0; duration: 440; easing.type: Easing.InOutCubic }
+                    NumberAnimation { target: flying; property: "y"; to: 0; duration: 440; easing.type: Easing.InOutCubic }
+                    NumberAnimation { target: flying; property: "width"; to: opening.width; duration: 440; easing.type: Easing.InOutCubic }
+                    NumberAnimation { target: flying; property: "height"; to: opening.height; duration: 440; easing.type: Easing.InOutCubic }
+                    NumberAnimation { target: cover; property: "opacity"; to: 0; duration: 220 }
+                    NumberAnimation { target: dim; property: "opacity"; to: 1; duration: 440 }
+                }
+            }
         }
         // Over the book itself, now the same picture; gone at once.
         ScriptAction { script: { opening.opacity = 0; opening.opened = false } }
