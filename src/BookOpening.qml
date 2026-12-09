@@ -144,36 +144,29 @@ Item {
             toAngle = 0
         }
     }
+    // The opening played backwards, step for step: the page shrinks back into
+    // the book as the cover swings shut over it, falling shut as it fell open,
+    // and only once it is shut does the book leave for the shelf, as it only
+    // opened once it had come.
     SequentialAnimation {
         id: fold
-        // The page shrinks back into the book, and before it is done the
-        // cover is already swinging shut over it, the page going back to the
-        // book's shape under it.
         ParallelAnimation {
             NumberAnimation { target: flying; property: "x"; to: (opening.width - opening.endWidth) / 2; duration: 440; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "y"; to: (opening.height - opening.endHeight) / 2; duration: 440; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "width"; to: opening.endWidth; duration: 440; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "height"; to: opening.endHeight; duration: 440; easing.type: Easing.InOutCubic }
             SequentialAnimation {
-                PauseAnimation { duration: 200 }
+                PauseAnimation { duration: 220 }
                 NumberAnimation { target: cover; property: "opacity"; to: 1; duration: 220 }
             }
             SequentialAnimation {
-                PauseAnimation { duration: 260 }
-                ParallelAnimation {
-                    NumberAnimation { target: hinge; property: "angle"; to: 0; duration: 560; easing.type: Easing.InOutCubic }
-                    // Off home as the cover settles shut, rather than once it
-                    // has: its last degrees are slow, and waited for, the book
-                    // would sit still. Where it goes is known only now the
-                    // shelf is back, and an animation's ends are fixed as it
-                    // starts: so that one starts now.
-                    SequentialAnimation {
-                        PauseAnimation { duration: 300 }
-                        ScriptAction { script: { opening.home(); homing.restart() } }
-                    }
-                }
+                PauseAnimation { duration: 80 }
+                NumberAnimation { target: hinge; property: "angle"; to: 0; duration: 560; easing.type: Easing.InCubic }
             }
         }
+        // Where it goes is known only now the shelf is back, and an
+        // animation's ends are fixed as it starts: so that one starts now.
+        ScriptAction { script: { opening.home(); homing.restart() } }
     }
     // Back to the shelf, turning to stand as it stood, the shelf coming back.
     SequentialAnimation {
