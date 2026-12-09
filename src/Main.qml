@@ -1450,6 +1450,146 @@ ApplicationWindow {
                             footCovered: shelfFindBar.visible
                             model: win.shelf
                             onActivated: win.openShelf()
+                            onMenuAsked: (index, x, y) => {
+                                shelfMenu.book = index >= 0 ? win.shelf[index] || null : null
+                                shelfMenu.popup(bookshelf, x, y)
+                            }
+                        }
+
+                        // The shelf has no heading, so what the keys do there is
+                        // also in a right click: on a book, what's done to it,
+                        // then, anywhere, how the shelf is shown.
+                        Menu {
+                            id: shelfMenu
+                            objectName: "shelfMenu"
+                            property var book: null
+                            readonly property bool forBook: book !== null
+                            background: Rectangle {
+                                implicitWidth: 200
+                                color: win.panel
+                                border.color: win.edge
+                                radius: theme.radius
+                            }
+                            MenuItem {
+                                text: qsTr("Open")
+                                visible: shelfMenu.forBook
+                                height: visible ? implicitHeight : 0
+                                onTriggered: win.openShelf()
+                            }
+                            MenuItem {
+                                text: shelfMenu.book && shelfMenu.book.finished ? qsTr("Mark as not finished") : qsTr("Mark as finished")
+                                visible: shelfMenu.forBook
+                                height: visible ? implicitHeight : 0
+                                onTriggered: {
+                                    const book = shelfMenu.book
+                                    backend.setFinished(book.path, !book.finished)
+                                    win.say(book.finished ? qsTr("Not finished") : qsTr("Finished"))
+                                }
+                            }
+                            MenuItem {
+                                text: qsTr("Forget")
+                                visible: shelfMenu.forBook
+                                height: visible ? implicitHeight : 0
+                                onTriggered: win.forget(shelfMenu.book)
+                            }
+                            MenuSeparator {
+                                visible: shelfMenu.forBook
+                                height: visible ? implicitHeight : 0
+                            }
+                            MenuItem {
+                                text: qsTr("Find…")
+                                onTriggered: { win.searchOpen = true; shelfSearch.forceActiveFocus() }
+                            }
+                            Menu {
+                                title: qsTr("Show")
+                                background: Rectangle {
+                                    implicitWidth: 200
+                                    color: win.panel
+                                    border.color: win.edge
+                                    radius: theme.radius
+                                }
+                                Repeater {
+                                    model: ["all", "reading", "unread", "finished"]
+                                    delegate: MenuItem {
+                                        required property string modelData
+                                        text: win.filterName(modelData)
+                                        checkable: true
+                                        checked: backend.libraryFilter === modelData
+                                        onTriggered: backend.libraryFilter = modelData
+                                    }
+                                }
+                            }
+                            Menu {
+                                title: qsTr("Sort by")
+                                background: Rectangle {
+                                    implicitWidth: 200
+                                    color: win.panel
+                                    border.color: win.edge
+                                    radius: theme.radius
+                                }
+                                Repeater {
+                                    model: ["recent", "title", "author", "progress"]
+                                    delegate: MenuItem {
+                                        required property string modelData
+                                        text: win.sortName(modelData)
+                                        checkable: true
+                                        checked: backend.librarySort === modelData
+                                        onTriggered: win.setSort(modelData)
+                                    }
+                                }
+                            }
+                            Menu {
+                                title: qsTr("View")
+                                background: Rectangle {
+                                    implicitWidth: 200
+                                    color: win.panel
+                                    border.color: win.edge
+                                    radius: theme.radius
+                                }
+                                Repeater {
+                                    model: [{ key: "grid", name: qsTr("Covers") }, { key: "list", name: qsTr("List") },
+                                            { key: "shelf", name: qsTr("Shelf") }, { key: "display", name: qsTr("Covers on a shelf") }]
+                                    delegate: MenuItem {
+                                        required property var modelData
+                                        text: modelData.name
+                                        checkable: true
+                                        checked: backend.libraryView === modelData.key
+                                        onTriggered: backend.libraryView = modelData.key
+                                    }
+                                }
+                            }
+                            Menu {
+                                title: qsTr("Spines")
+                                background: Rectangle {
+                                    implicitWidth: 200
+                                    color: win.panel
+                                    border.color: win.edge
+                                    radius: theme.radius
+                                }
+                                Repeater {
+                                    model: backend.spineStyles
+                                    delegate: MenuItem {
+                                        required property string modelData
+                                        text: win.spineName(modelData)
+                                        checkable: true
+                                        checked: backend.spineStyle === modelData
+                                        onTriggered: {
+                                            backend.spineStyle = modelData
+                                            win.say(qsTr("Spines: %1").arg(win.spineName(modelData)))
+                                        }
+                                    }
+                                }
+                            }
+                            MenuSeparator {}
+                            MenuItem {
+                                text: qsTr("Open a book…")
+                                onTriggered: backend.pickFile()
+                            }
+                            MenuItem {
+                                text: qsTr("Keyboard shortcuts")
+                                onTriggered: help.open()
+                            }
+                            onClosed: if (!win.searchOpen) library.forceActiveFocus()
                         }
 
                         // A search or a filter with nothing in it: on the shelf, on

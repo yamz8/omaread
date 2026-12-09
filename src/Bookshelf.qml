@@ -35,6 +35,9 @@ Flickable {
     function currentBook(): Item { return count > 0 ? books.itemAt(Math.min(currentIndex, count - 1)) : null }
     // Double-clicked: the window opens it.
     signal activated()
+    // Right-clicked, on a book or the wall between them (index -1): the
+    // window shows its menu there, in the shelf's own coordinates.
+    signal menuAsked(int index, real x, real y)
 
     clip: true
     contentWidth: width
@@ -460,6 +463,17 @@ Flickable {
         }
     }
 
+    // A right click on the wall, between the books or past the last.
+    MouseArea {
+        width: shelf.contentWidth
+        height: Math.max(shelf.contentHeight, shelf.height)
+        acceptedButtons: Qt.RightButton
+        onClicked: mouse => {
+            const at = mapToItem(shelf, mouse.x, mouse.y)
+            shelf.menuAsked(-1, at.x, at.y)
+        }
+    }
+
     // The books by count, each reading its own entry: the library's list
     // is new whenever a cover or a place is saved, and rebuilding every book
     // then would lose a click pressed across it.
@@ -536,9 +550,8 @@ Flickable {
                     // laid square to the screen's pixels and then turned, a rule
                     // or a picture's edge would come out in steps. Nothing on
                     // it reaches past it, so it needn't clip, which would cut
-                    // those edges hard again; only the wash, drawn large, does.
+                    // those edges hard again.
                     readonly property bool leaning: slot.lean !== 0
-                    clip: washed
                     opacity: slot.modelData.exists === false ? 0.45 : 1
                     color: shelf.spineStyle === "cloth" && (slot.modelData.seriesTone || slot.modelData.tone) ? cloth
                            : Qt.tint(theme.background, Qt.rgba(hue.r, hue.g, hue.b, shelf.spineStyle === "cloth" ? 0.42 : 0.5))
@@ -607,10 +620,13 @@ Flickable {
                     Image {
                         id: washArt
                         width: parent.width
-                        height: Math.round(parent.height / 0.6)
+                        height: parent.height
                         source: spine.washed ? slot.modelData.cover || "" : ""
                         fillMode: Image.Stretch
                         sourceSize.width: 10
+                        // Its upper part only, as tall as the spine, by the
+                        // cover's shape: ten points across, so so many down.
+                        sourceClipRect: Qt.rect(0, 0, 10, Math.max(1, Math.round(6 / (slot.modelData.aspect > 0 ? slot.modelData.aspect : 2 / 3))))
                         smooth: true
                         antialiasing: spine.leaning
                         asynchronous: true
@@ -878,15 +894,30 @@ Flickable {
             }
 
             // A click opens the book; held, it comes out to be looked at, and
-            // goes back when let go. A held press is no click.
+            // goes back when let go. A held press is no click. A right click
+            // chooses it and asks for its menu.
             MouseArea {
                 id: hover
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
                 pressAndHoldInterval: 300
-                onClicked: { shelf.currentIndex = slot.index; shelf.activated() }
-                onPressAndHold: { shelf.currentIndex = slot.index; shelf.peeking = slot.index }
+                onClicked: mouse => {
+                    shelf.currentIndex = slot.index
+                    if (mouse.button === Qt.RightButton) {
+                        const at = mapToItem(shelf, mouse.x, mouse.y)
+                        shelf.menuAsked(slot.index, at.x, at.y)
+                    } else {
+                        shelf.activated()
+                    }
+                }
+                onPressAndHold: mouse => {
+                    if (mouse.button !== Qt.LeftButton)
+                        return
+                    shelf.currentIndex = slot.index
+                    shelf.peeking = slot.index
+                }
                 onReleased: if (shelf.peeking === slot.index) shelf.peeking = -1
                 onCanceled: if (shelf.peeking === slot.index) shelf.peeking = -1
             }

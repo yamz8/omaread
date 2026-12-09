@@ -193,5 +193,18 @@
   "Printed": "Printed",
   "Nothing you're reading just now.": "Nothing you're reading just now.",
   "Every book here has been started.": "Every book here has been started.",
-  "No books finished yet.": "No books finished yet."
+  "No books finished yet.": "No books finished yet.",
+  "Mark as finished": "Mark as finished",
+  "Mark as not finished": "Mark as not finished",
+  "Forget": "Forget",
+  "Find…": "Find…",
+  "Show": "Show",
+  "Sort by": "Sort by",
+  "View": "View",
+  "Covers": "Covers",
+  "List": "List",
+  "Shelf": "Shelf",
+  "Covers on a shelf": "Covers on a shelf",
+  "Spines": "Spines",
+  "Open a book…": "Open a book…"
 }

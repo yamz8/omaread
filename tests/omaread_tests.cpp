@@ -2678,6 +2678,39 @@ private slots:
         QCoreApplication::sendEvent(window, &up);
         QTRY_COMPARE(bookshelf->property("contentY").toDouble(), 0.0);
 
+        // A right click on a book chooses it and shows its menu, which does
+        // what its keys do: here, marks it finished.
+        auto *menu = window->findChild<QObject *>("shelfMenu");
+        QVERIFY(menu);
+        QTest::mouseClick(window, Qt::RightButton, {}, centre(3));
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QCOMPARE(bookshelf->property("currentIndex").toInt(), 3);
+        QCOMPARE(menu->property("forBook").toBool(), true);
+        QCOMPARE(bookshelf->property("peeking").toInt(), -1);
+        QObject *markFinished = nullptr;
+        for (QObject *child : menu->findChildren<QObject *>())
+            if (child->inherits("QQuickMenuItem") && child->property("text").toString() == "Mark as finished")
+                markFinished = child;
+        QVERIFY(markFinished);
+        QMetaObject::invokeMethod(markFinished, "click");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        const auto entry = [&](const QString &name) {
+            for (const QVariant &book : backend.library())
+                if (book.toMap().value("path").toString() == books.filePath(name))
+                    return book.toMap();
+            return QVariantMap();
+        };
+        QVERIFY(entry("book003.md").value("finished").toBool());
+        QVERIFY(!backend.isOpen());
+
+        // On the wall past the last book in view, the shelf's own menu alone.
+        const QPoint wall(window->width() - 6, 6);
+        QTest::mouseClick(window, Qt::RightButton, {}, wall);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QCOMPARE(menu->property("forBook").toBool(), false);
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
         // A click opens the book clicked.
         QTest::mouseClick(window, Qt::LeftButton, {}, centre(4));
         QTRY_VERIFY(backend.isOpen());
