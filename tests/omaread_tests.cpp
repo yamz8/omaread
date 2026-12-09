@@ -2731,6 +2731,67 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
+    void windowCoversAndListHaveTheMenuToo() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        for (int i = 0; i < 6; ++i)
+            writeText(books.filePath(QString("book%1.md").arg(i)), QString("# Book %1\nText.\n").arg(i).toUtf8());
+        backend.setFolders({books.path()});
+        backend.setLibraryView("grid");
+        backend.setLibrarySort("title");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(900, 700);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        auto *menu = window->findChild<QObject *>("shelfMenu");
+        QVERIFY(menu);
+
+        // A right click on a book in either view chooses it and asks its menu;
+        // one past the books asks the library's.
+        for (const char *name : {"grid", "list"}) {
+            backend.setLibraryView(name);
+            auto *view = qobject_cast<QQuickItem *>(window->findChild<QObject *>(QString(name) == "grid" ? "shelf" : "shelfList"));
+            QVERIFY2(view, name);
+            QTRY_COMPARE(view->property("count").toInt(), 6);
+            QQuickItem *second = nullptr;
+            QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, second), Q_ARG(int, 1));
+            QVERIFY2(second, name);
+            QTest::mouseClick(window, Qt::RightButton, {}, second->mapToScene(QPointF(second->width() / 2, second->height() / 2)).toPoint());
+            QTRY_VERIFY2(menu->property("visible").toBool(), name);
+            QCOMPARE(view->property("currentIndex").toInt(), 1);
+            QVERIFY2(menu->property("forBook").toBool(), name);
+            QVERIFY(!backend.isOpen());
+            QMetaObject::invokeMethod(menu, "close");
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QTest::mouseClick(window, Qt::RightButton, {}, view->mapToScene(QPointF(view->width() - 4, view->height() - 4)).toPoint());
+            QTRY_VERIFY2(menu->property("visible").toBool(), name);
+            QVERIFY2(!menu->property("forBook").toBool(), name);
+            QMetaObject::invokeMethod(menu, "close");
+            QTRY_VERIFY(!menu->property("visible").toBool());
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
     void windowScrollsCoversByWholeRows() {
         QTemporaryDir dir, books;
         Translator translator(dir.path() + "/language");

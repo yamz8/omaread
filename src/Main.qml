@@ -475,6 +475,12 @@ ApplicationWindow {
     function shelfBook() { return shelf[Math.max(0, Math.min(shelfView.currentIndex, shelf.length - 1))] }
     // On the bookshelf, a book is taken down and opened, unless pages are
     // set to change at once, when the book does too.
+    // The library's menu, at the pointer: for the book at index, or, at -1,
+    // for the library alone.
+    function askMenu(index, item, x, y) {
+        shelfMenu.book = index >= 0 ? win.shelf[index] || null : null
+        shelfMenu.popup(item, x, y)
+    }
     function openShelf() {
         const book = shelfBook()
         if (!book || opening.running)
@@ -1285,6 +1291,15 @@ ApplicationWindow {
 
                         GridView {
                             id: shelfGrid
+                            // A right click past the books asks for the menu without one.
+                            TapHandler {
+                                acceptedButtons: Qt.RightButton
+                                onTapped: (point, button) => {
+                                    const at = point.position
+                                    if (shelfGrid.indexAt(at.x + shelfGrid.contentX, at.y + shelfGrid.contentY) < 0)
+                                        win.askMenu(-1, shelfGrid, at.x, at.y)
+                                }
+                            }
                             objectName: "shelf"
                             anchors.fill: parent
                             visible: backend.libraryView === "grid"
@@ -1351,14 +1366,30 @@ ApplicationWindow {
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: shelfGrid.currentIndex = card.index
-                                    onDoubleClicked: backend.openFile(card.modelData.path)
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: mouse => {
+                                        shelfGrid.currentIndex = card.index
+                                        if (mouse.button === Qt.RightButton) {
+                                            const at = mapToItem(shelfGrid, mouse.x, mouse.y)
+                                            win.askMenu(card.index, shelfGrid, at.x, at.y)
+                                        }
+                                    }
+                                    onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) backend.openFile(card.modelData.path) }
                                 }
                             }
                         }
 
                         ListView {
                             id: shelfList
+                            // A right click past the books asks for the menu without one.
+                            TapHandler {
+                                acceptedButtons: Qt.RightButton
+                                onTapped: (point, button) => {
+                                    const at = point.position
+                                    if (shelfList.indexAt(at.x + shelfList.contentX, at.y + shelfList.contentY) < 0)
+                                        win.askMenu(-1, shelfList, at.x, at.y)
+                                }
+                            }
                             objectName: "shelfList"
                             anchors.fill: parent
                             visible: backend.libraryView === "list"
@@ -1425,15 +1456,24 @@ ApplicationWindow {
                                         }
                                     }
                                     Label {
+                                        // Opened but not yet read into, it says so, not "0%".
                                         text: row.modelData.finished ? qsTr("Finished") : !row.modelData.started ? qsTr("New")
+                                              : (row.modelData.progress || 0) < 0.01 ? qsTr("Started")
                                               : win.percent(row.modelData.progress)
                                         color: win.muted
                                     }
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: shelfList.currentIndex = row.index
-                                    onDoubleClicked: backend.openFile(row.modelData.path)
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: mouse => {
+                                        shelfList.currentIndex = row.index
+                                        if (mouse.button === Qt.RightButton) {
+                                            const at = mapToItem(shelfList, mouse.x, mouse.y)
+                                            win.askMenu(row.index, shelfList, at.x, at.y)
+                                        }
+                                    }
+                                    onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) backend.openFile(row.modelData.path) }
                                 }
                             }
                         }
@@ -1450,10 +1490,7 @@ ApplicationWindow {
                             footCovered: shelfFindBar.visible
                             model: win.shelf
                             onActivated: win.openShelf()
-                            onMenuAsked: (index, x, y) => {
-                                shelfMenu.book = index >= 0 ? win.shelf[index] || null : null
-                                shelfMenu.popup(bookshelf, x, y)
-                            }
+                            onMenuAsked: (index, x, y) => win.askMenu(index, bookshelf, x, y)
                         }
 
                         // The shelf has no heading, so what the keys do there is
@@ -1464,6 +1501,18 @@ ApplicationWindow {
                             objectName: "shelfMenu"
                             property var book: null
                             readonly property bool forBook: book !== null
+                            // How the spines look is asked only where there are
+                            // spines: a submenu can't be hidden itself, so its item is.
+                            onAboutToShow: {
+                                const spines = backend.libraryView === "shelf" || backend.libraryView === "display"
+                                for (let i = 0; i < count; ++i) {
+                                    const item = itemAt(i)
+                                    if (item && item.subMenu === spinesMenu) {
+                                        item.visible = spines
+                                        item.height = spines ? item.implicitHeight : 0
+                                    }
+                                }
+                            }
                             background: Rectangle {
                                 implicitWidth: 200
                                 color: win.panel
@@ -1559,6 +1608,7 @@ ApplicationWindow {
                                 }
                             }
                             Menu {
+                                id: spinesMenu
                                 title: qsTr("Spines")
                                 background: Rectangle {
                                     implicitWidth: 200

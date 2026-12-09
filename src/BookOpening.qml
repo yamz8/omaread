@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 
 // A book taken off the shelf and opened: it comes out from where it stood,
 // turning to show its cover as it comes to the middle, the cover swings
@@ -188,7 +187,7 @@ Item {
             }
             // Closing, the page as it was left, at the same scale.
             Image {
-                visible: opening.closing && opening.still != ""
+                visible: opening.closing && opening.still !== ""
                 source: opening.still
                 x: Math.round((flying.width - opening.width * page.zoom) / 2)
                 width: opening.width * page.zoom
@@ -201,6 +200,7 @@ Item {
             id: front
             width: flying.width
             height: flying.height
+            showsProgress: false
             book: opening.book
             // Fades as one, or its art would show through its inside.
             layer.enabled: opening.running

@@ -857,6 +857,7 @@ Flickable {
                     width: slot.coverWidth
                     height: slot.height
                     visible: slot.angle > 1
+                    showsProgress: false
                     book: slot.modelData
                     // Its picture only where it can be seen, or is about to be:
                     // the chosen book, one held out or under the pointer, and

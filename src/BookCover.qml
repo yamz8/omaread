@@ -11,6 +11,8 @@ Item {
     property var book: ({})
     // In the list, where only the cover's colors and a letter fit.
     property bool small: false
+    // Whether it shows how far it's read: not on a book standing on a shelf.
+    property bool showsProgress: true
     // Whether its picture is loaded; a cover never seen needn't be.
     property bool active: true
 
@@ -105,13 +107,16 @@ Item {
             }
         }
 
-        // How far it's read, along the foot of the cover.
+        // How far it's read, along the foot of the cover, once some of it
+        // has been: a book only opened has nothing yet to show. A cover
+        // standing on a shelf is a book, and shows none.
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: cover.small ? 3 : 5
-            visible: cover.book.started === true && cover.book.finished !== true
+            visible: cover.showsProgress && cover.book.started === true && cover.book.finished !== true
+                     && (cover.book.progress || 0) >= 0.01
             color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.75)
             Rectangle {
                 width: parent.width * Math.max(0.02, cover.book.progress || 0)
