@@ -579,7 +579,7 @@ Flickable {
                     // those edges hard again.
                     readonly property bool leaning: slot.lean !== 0
                     opacity: slot.modelData.exists === false ? 0.45 : 1
-                    color: shelf.spineStyle === "cloth" && (slot.modelData.seriesTone || slot.modelData.tone) ? cloth
+                    color: shelf.spineStyle === "cloth" && slot.modelData.tone ? cloth
                            : Qt.tint(theme.background, Qt.rgba(hue.r, hue.g, hue.b, shelf.spineStyle === "cloth" ? 0.42 : 0.5))
                     // Cloth dyed the cover's color, as a binder would match a
                     // jacket: deeper and richer than the print, as bookcloth is.
@@ -598,14 +598,13 @@ Flickable {
                         // Qt's positive turn brings the left edge nearer; the spine's goes back.
                         angle: -slot.angle
                     }
-                    // The cover's own color; for a book without one, the same
-                    // color as the cover the library draws for it.
-                    // A series' volumes all take its first volume's.
-                    readonly property color hue: slot.modelData.seriesTone ? slot.modelData.seriesTone
-                                               : slot.modelData.tone ? slot.modelData.tone : drawnHue
+                    // The cover's own color, a series' volumes each their own;
+                    // for a book without one, the same color as the cover the
+                    // library draws for it.
+                    readonly property color hue: slot.modelData.tone ? slot.modelData.tone : drawnHue
                     readonly property color drawnHue: {
                         const names = ["blue", "green", "magenta", "cyan", "red", "yellow"]
-                        return theme.colors[names[shelf.hash(slot.modelData.series || slot.modelData.title || "") % names.length]] || theme.accent
+                        return theme.colors[names[shelf.hash(slot.modelData.title || "") % names.length]] || theme.accent
                     }
 
                     // The cover's edge by the spine, as a printed jacket wraps
