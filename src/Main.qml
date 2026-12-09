@@ -2705,6 +2705,8 @@ ApplicationWindow {
             objectName: "opening"
             anchors.fill: parent
             reader: readerPane
+            column: backend.paged ? 0 : prose.width + 64
+            footer: statusBar.visible ? statusBar.height : 0
         }
 
         // In the library, which has no footer, the same word sits where the

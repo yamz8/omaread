@@ -39,11 +39,29 @@ Item {
     // Drawn flat with a clear rim, then turned: the rim is what lets a
     // turned edge come out smooth rather than in steps.
     readonly property int rim: 2
-    // How far the page under the cover has taken the window's shape: none
-    // shut, the book's own, and all of it open, so the window stands on it
-    // whole, its header at the page's head and its footer at its foot, and
-    // grows from it without anything on it moving.
+    // How wide the book's text runs in the window; 0 for a book of pages,
+    // whose page is the book's own shape. Closing, as it ran when closed.
+    property real column: 0
+    property real stillColumn: 0
+    // How tall the window's footer is, which runs the window's width: on a
+    // page narrower than the window its ends would be cut at the page's
+    // sides, so the page leaves it out until it grows into the window.
+    property real footer: 0
+    readonly property real textWidth: closing ? stillColumn : column
+    // How far the page under the cover has opened out as the cover swings:
+    // from the cover's shape, shut, to the page in hand, open. That is as
+    // tall as the window drawn on it, and as wide as its lines need, but no
+    // wider than the window: book-shaped, its header at its head and its
+    // footer at its foot, the ends of those beyond its sides until it grows
+    // into the window.
     property real widen: 0
+    readonly property real windowShape: width / Math.max(1, height)
+    readonly property real handShape: Math.min(windowShape, Math.max(endWidth / Math.max(1, endHeight),
+                                                                     textWidth / Math.max(1, height)))
+    // How far it has grown from the hand into the window, and the shape it
+    // has come to: the page in hand's, and the window's once grown.
+    readonly property real grown: Math.max(0, Math.min(1, (flying.height - endHeight) / Math.max(1, height - endHeight)))
+    readonly property real shapeNow: handShape + (windowShape - handShape) * grown
 
     visible: running
     z: 100
@@ -95,6 +113,7 @@ Item {
             return false
         opening.book = book
         opening.place = place
+        stillColumn = column
         closing = true
         const grabbing = reader.grabToImage(result => {
             still = result.url
@@ -260,15 +279,18 @@ Item {
             // that shape, it stands in its middle, nothing of it cut.
             Rectangle {
                 id: page
-                width: flying.width + (flying.height * opening.width / Math.max(1, opening.height) - flying.width) * opening.widen
+                width: flying.width + (flying.height * opening.shapeNow - flying.width) * opening.widen
                 height: flying.height
                 visible: hinge.angle < -0.5 || flying.width > opening.endWidth + 1
                 color: theme.background
                 radius: inHand ? Math.min(4, theme.radius) : 0
                 clip: true
                 readonly property bool inHand: width < opening.width - 1
+                // The window to the page's height, so its head and foot are
+                // the page's; while the page is still narrower than its shape,
+                // as the cover swings, to its width, so no line is cut.
                 readonly property real zoom: Math.max(0.001, Math.min(height / Math.max(1, opening.height),
-                                                                      width / Math.max(1, opening.width)))
+                                                                      width / Math.max(1, opening.height * opening.shapeNow)))
                 ShaderEffectSource {
                     x: Math.round((page.width - width) / 2)
                     y: Math.round((page.height - height) / 2)
@@ -289,6 +311,14 @@ Item {
                     height: opening.height * page.zoom
                     smooth: true
                     mipmap: true
+                }
+                Rectangle {
+                    visible: opening.textWidth > 0 && opening.footer > 0
+                    width: page.width
+                    height: Math.ceil(opening.footer * page.zoom) + 1
+                    y: Math.round((page.height + opening.height * page.zoom) / 2) - height + 1
+                    color: theme.background
+                    opacity: 1 - opening.grown
                 }
             }
             // The page's edge, over all of it, so nothing on it covers a side.
