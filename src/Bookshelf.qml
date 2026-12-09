@@ -302,9 +302,12 @@ Flickable {
 
     // The bookcase, in the theme's colors: a wall a shade below the page,
     // boards and sides in the panels' color.
-    readonly property color wall: Qt.tint(theme.background, Qt.rgba(0, 0, 0, 0.22))
+    readonly property color wall: Qt.tint(theme.background, Qt.rgba(0, 0, 0, theme.light ? 0.07 : 0.22))
     readonly property color board: win.panel
     readonly property color boardTop: Qt.tint(win.panel, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05))
+    // How deep the shadows fall: on a pale theme's case, as a lit room's,
+    // they're about half as dark, or the case goes grey.
+    readonly property real shade: theme.light ? 0.5 : 1
     readonly property color line: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.10)
 
     Item {
@@ -332,7 +335,7 @@ Flickable {
                     Rectangle {
                         anchors.fill: parent
                         gradient: Gradient {
-                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.42) }
+                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.42 * shelf.shade) }
                             GradientStop { position: 0.3; color: "transparent" }
                             GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.035) }
                         }
@@ -343,7 +346,7 @@ Flickable {
                         height: parent.height
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
-                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.25) }
+                            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.25 * shelf.shade) }
                             GradientStop { position: 1; color: "transparent" }
                         }
                     }
@@ -354,12 +357,13 @@ Flickable {
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
                             GradientStop { position: 0; color: "transparent" }
-                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.25) }
+                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.25 * shelf.shade) }
                         }
                     }
                 }
-                // The board's top, from the wall forward: darker at the back,
-                // where the books stand and the light doesn't reach.
+                // The board's top, seen from a little above, from the wall
+                // forward: darker at the back, where the books stand and the
+                // light doesn't reach, lit towards the front.
                 Rectangle {
                     id: top
                     x: shelf.side
@@ -367,22 +371,26 @@ Flickable {
                     width: parent.width - 2 * shelf.side
                     height: shelf.surface
                     gradient: Gradient {
-                        GradientStop { position: 0; color: Qt.tint(shelf.boardTop, Qt.rgba(0, 0, 0, 0.35)) }
+                        GradientStop { position: 0; color: Qt.tint(shelf.boardTop, Qt.rgba(0, 0, 0, 0.35 * shelf.shade)) }
                         GradientStop { position: 0.45; color: shelf.boardTop }
-                        GradientStop { position: 1; color: shelf.boardTop }
+                        GradientStop { position: 1; color: Qt.tint(shelf.boardTop, Qt.rgba(1, 1, 1, 0.04)) }
                     }
                 }
-                // Its front edge, running on from the top without a seam, as
-                // one board, falling into shade below.
+                // Its front, a plane of its own: the rounded corner where it
+                // meets the top catches the light, softly, over a few points
+                // rather than as a drawn line, and the face falls into shade
+                // towards its foot. Two planes, lit differently, are what
+                // make the board read as a thick one seen from above.
                 Rectangle {
                     y: top.y + top.height
                     width: parent.width
                     height: shelf.edge
                     gradient: Gradient {
-                        GradientStop { position: 0; color: shelf.boardTop }
-                        GradientStop { position: 1; color: Qt.darker(shelf.board, 1.12) }
+                        GradientStop { position: 0; color: Qt.tint(shelf.board, Qt.rgba(1, 1, 1, theme.light ? 0.5 : 0.1)) }
+                        GradientStop { position: 0.3; color: Qt.tint(shelf.board, Qt.rgba(0, 0, 0, theme.light ? 0.03 : 0)) }
+                        GradientStop { position: 1; color: Qt.tint(shelf.board, Qt.rgba(0, 0, 0, theme.light ? 0.1 : 0.2)) }
                     }
-                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.rgba(0, 0, 0, 0.3) }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.rgba(0, 0, 0, 0.3 * shelf.shade) }
                 }
             }
         }
@@ -445,8 +453,8 @@ Flickable {
                 height: parent.height - y
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0 : 0.34) }
-                    GradientStop { position: 1; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0.34 : 0) }
+                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0 : 0.34 * shelf.shade) }
+                    GradientStop { position: 1; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0.34 * shelf.shade : 0) }
                 }
             }
             Rectangle {
@@ -456,7 +464,7 @@ Flickable {
                 height: 7
                 radius: 3
                 gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.45) }
+                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.45 * shelf.shade) }
                     GradientStop { position: 1; color: "transparent" }
                 }
             }
@@ -934,7 +942,7 @@ Flickable {
             width: shelf.width
             height: Math.round(shelf.headroom + shelf.bookHeight * 0.22)
             gradient: Gradient {
-                GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.3) }
+                GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.3 * shelf.shade) }
                 GradientStop { position: 1; color: "transparent" }
             }
         }
