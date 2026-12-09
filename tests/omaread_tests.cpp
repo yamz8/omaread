@@ -2779,6 +2779,11 @@ private slots:
         Theme theme(dir.path());
         FakePicker picker;
         Backend backend(dir.path() + "/state", &picker);
+        // A new library opens on the shelf, in the order books were last read.
+        QCOMPARE(backend.libraryView(), QString("shelf"));
+        QCOMPARE(backend.librarySort(), QString("recent"));
+        // This walk starts in the grid of covers, and goes round the views from there.
+        backend.setLibraryView("grid");
 
         QQmlApplicationEngine engine;
         QStringList warnings;

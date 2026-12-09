@@ -123,7 +123,9 @@ class Backend : public QObject {
     // What the footer's right side shows: "chapter" or "book" time left,
     // "page", "percent", or "none". P steps through them.
     Q_PROPERTY(QString progressShows READ progressShows WRITE setProgressShows NOTIFY settingsChanged)
-    // How the library shows its books: "grid" of covers or "list"; in
+    // How the library shows its books: on a "shelf" by their spines (a new
+    // library opens on it), with their covers to the room ("display"), as a
+    // "grid" of covers, or as a "list"; in
     // "recent", "title", "author" or "progress" order; and "all", "reading",
     // "unread" or "finished" ones.
     Q_PROPERTY(QString libraryView READ libraryView WRITE setLibraryView NOTIFY settingsChanged)
@@ -547,7 +549,7 @@ private:
     // A book reads best in a serif, as printed books are set.
     double m_wordsPerMinute = defaultWordsPerMinute;
     QString m_progressShows = "chapter";
-    QString m_libraryView = "grid", m_librarySort = "recent", m_libraryFilter = "all";
+    QString m_libraryView = "shelf", m_librarySort = "recent", m_libraryFilter = "all";
     QString m_spineStyle = "printed";
     // Seconds read on each day, by "2026-11-24".
     QMap<QString, double> m_readingDays;

@@ -30,7 +30,7 @@ Choose words with the mouse, or drag across a PDF's page, to highlight them in o
 
 ![The library: covers, progress, and the time read this week](docs/library.png)
 
-The library shows every book you've opened as a cover, with how far you've read, and opens each at the place you stopped. `S` orders it by title, author or progress, `Tab` shows only the books you're reading, haven't started or have finished, `/` searches titles and authors, and `V` switches to a list. A book is marked finished when you reach its end, and `M` marks one by hand. Books you put in `~/Books` join the library by themselves. Beside its name: the time you've read today and this week, and the books finished this year.
+The library stands every book you've opened on a shelf, by its spine, the one you read last first, and opens each at the place you stopped. `S` orders it by title, author or progress, `Tab` shows only the books you're reading, haven't started or have finished, `/` searches titles and authors, and `V` goes round the shelf, the books turned with their covers out, a grid of covers with how far you've read, and a list. `L` changes how the spines look. A right click on the shelf has all of it in a menu. A book is marked finished when you reach its end, and `M` marks one by hand. Books you put in `~/Books` join the library by themselves. Beside its name: the time you've read today and this week, and the books finished this year.
 
 The library lives in `~/.local/state/omaread/library.json`, and covers are kept small in `~/.cache/omaread/covers`.
 
@@ -91,7 +91,7 @@ omaread skill install               # teach coding agents to use these commands
 | --- | --- |
 | `O` | Open a book or document, also by dropping it on the window |
 | arrows, `Enter`, `Delete` | Choose a book, open it, or forget it |
-| `S` `Tab` `/` `V` | Order, which books, search, covers or a list |
+| `S` `Tab` `/` `V` | Order, which books, search, shelf, covers or a list |
 | `M` | Mark a book finished, or not |
 | `Esc` | Back to the library |
 | `?` `Q` | Show the keys, quit |
