@@ -20,20 +20,16 @@ Item {
     property real fromAngle: 0
     // The reading view, drawn small on the page under the cover.
     property Item reader
-    // How wide the book's text runs in the window, for its page to show
-    // whole lines; 0 for a book of pages, whose page fits as it is.
-    property real column: 0
     // Whether the book is open behind, for its page to show.
     property bool opened: false
     // Closing: the page as it was left, held still while the book behind
-    // closes, and how wide its text ran then.
+    // closes.
     property bool closing: false
     // Whether the book's own place on the shelf stands empty: all the way
     // out and back, but for the last of its turn home, as its spine shows.
     property bool landing: false
     readonly property bool away: running && !landing
     property url still: ""
-    property real stillColumn: 0
     // The book's spine as it stood, a picture of it, and how thick it is for
     // the cover's width: the book is carried with it, turning from it to its
     // cover and back, as it turns on the shelf.
@@ -43,7 +39,11 @@ Item {
     // Drawn flat with a clear rim, then turned: the rim is what lets a
     // turned edge come out smooth rather than in steps.
     readonly property int rim: 2
-    readonly property real textWidth: closing ? stillColumn : column
+    // How far the page under the cover has taken the window's shape: none
+    // shut, the book's own, and all of it open, so the window stands on it
+    // whole, its header at the page's head and its footer at its foot, and
+    // grows from it without anything on it moving.
+    property real widen: 0
 
     visible: running
     z: 100
@@ -59,7 +59,7 @@ Item {
         // Placed where it stands before anything is drawn, so the first
         // frame is the book on the shelf, not wherever it last went.
         flying.x = from.x; flying.y = from.y; flying.width = from.width; flying.height = from.height
-        turn.angle = angle; hinge.angle = 0; cover.opacity = 1; dim.opacity = 0
+        turn.angle = angle; hinge.angle = 0; cover.opacity = 1; dim.opacity = 0; widen = 0
         // Off once its spine is pictured, a frame or so: without one, at once.
         if (!takeSpine(book, spine, ratio, () => motion.restart()))
             motion.restart()
@@ -95,7 +95,6 @@ Item {
             return false
         opening.book = book
         opening.place = place
-        stillColumn = column
         closing = true
         const grabbing = reader.grabToImage(result => {
             still = result.url
@@ -103,6 +102,7 @@ Item {
             flying.width = opening.width; flying.height = opening.height
             turn.angle = 0
             hinge.angle = -165
+            widen = 1
             cover.opacity = 0
             dim.opacity = 1
             opening.opacity = 1
@@ -139,7 +139,7 @@ Item {
         id: fold
         // The page shrinks back into the book.
         ParallelAnimation {
-            NumberAnimation { target: flying; property: "x"; to: (opening.width - opening.endWidth) / 2; duration: 300; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "x"; to: opening.handX; duration: 300; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "y"; to: (opening.height - opening.endHeight) / 2; duration: 300; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "width"; to: opening.endWidth; duration: 300; easing.type: Easing.InOutCubic }
             NumberAnimation { target: flying; property: "height"; to: opening.endHeight; duration: 300; easing.type: Easing.InOutCubic }
@@ -148,8 +148,13 @@ Item {
                 NumberAnimation { target: cover; property: "opacity"; to: 1; duration: 160 }
             }
         }
-        // The cover swings shut.
-        NumberAnimation { target: hinge; property: "angle"; to: 0; duration: 480; easing.type: Easing.InOutCubic }
+        // The cover swings shut, the page going back to the book's shape
+        // under it, and the book to the middle.
+        ParallelAnimation {
+            NumberAnimation { target: hinge; property: "angle"; to: 0; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: opening; property: "widen"; to: 0; duration: 480; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "x"; to: (opening.width - opening.endWidth) / 2; duration: 480; easing.type: Easing.InOutCubic }
+        }
         // Where it goes is known only now the shelf is back, and an
         // animation's ends are fixed as it starts: so the rest starts now.
         ScriptAction { script: { opening.home(); homing.restart() } }
@@ -183,6 +188,10 @@ Item {
 
     readonly property real endHeight: Math.round(Math.min(height * 0.62, width * 0.6))
     readonly property real endWidth: Math.round(endHeight * Math.max(0.5, Math.min(1, book.aspect > 0 ? book.aspect : 2 / 3)))
+    // The page in hand, open, at the window's shape, and where the book
+    // stands for it to be in the middle.
+    readonly property real handWidth: Math.round(endHeight * width / Math.max(1, height))
+    readonly property real handX: (width - handWidth) / 2
 
     Item {
         id: flying
@@ -235,43 +244,36 @@ Item {
             // the window's size it is the window, so the book takes over unseen.
             // Only there while the cover is open; shut, the cover hides it, and
             // its edge would only show round the cover's.
+            // The window, whole, as large as the page holds it: at the
+            // window's shape it fills the page; narrower, as the page takes
+            // that shape, it stands in its middle, nothing of it cut.
             Rectangle {
                 id: page
-                anchors.fill: parent
+                width: flying.width + (flying.height * opening.width / Math.max(1, opening.height) - flying.width) * opening.widen
+                height: flying.height
                 visible: hinge.angle < -0.5 || flying.width > opening.endWidth + 1
                 color: theme.background
                 radius: inHand ? Math.min(4, theme.radius) : 0
                 clip: true
-                readonly property bool inHand: flying.width < opening.width - 1
-                // In the book's hand, as much of the window as holds its lines,
-                // at the book's shape; grown to the window, all of it. The scale
-                // goes from one to the other as the page grows, so it keeps its
-                // shape throughout.
-                readonly property real first: Math.min(opening.width, Math.max(opening.endHeight > 0 ? opening.endWidth * opening.height / opening.endHeight : 0,
-                                                                                opening.textWidth))
-                readonly property real small: opening.endWidth / Math.max(1, first)
-                readonly property real grown: Math.max(0, Math.min(1, (flying.width - opening.endWidth) / Math.max(1, opening.width - opening.endWidth)))
-                readonly property real zoom: small + (1 - small) * grown
-                // Where the window's lines are wider than the book's shape,
-                // the window stands in it with room above and below, as a
-                // page has its margins, rather than all of the room below.
-                readonly property real drop: Math.max(0, (flying.height - opening.height * zoom) / 2)
+                readonly property bool inHand: width < opening.width - 1
+                readonly property real zoom: Math.max(0.001, Math.min(height / Math.max(1, opening.height),
+                                                                      width / Math.max(1, opening.width)))
                 ShaderEffectSource {
-                    anchors.fill: parent
+                    x: Math.round((page.width - width) / 2)
+                    y: Math.round((page.height - height) / 2)
+                    width: opening.width * page.zoom
+                    height: opening.height * page.zoom
                     visible: opening.opened && opening.reader !== null
                     sourceItem: visible ? opening.reader : null
                     live: true
                     hideSource: false
-                    readonly property real wide: flying.width / Math.max(0.001, page.zoom)
-                    sourceRect: Qt.rect((opening.width - wide) / 2, -page.drop / Math.max(0.001, page.zoom),
-                                        wide, flying.height / Math.max(0.001, page.zoom))
                 }
                 // Closing, the page as it was left, at the same scale.
                 Image {
                     visible: opening.closing && opening.still !== ""
                     source: opening.still
-                    x: Math.round((flying.width - opening.width * page.zoom) / 2)
-                    y: Math.round(page.drop)
+                    x: Math.round((page.width - width) / 2)
+                    y: Math.round((page.height - height) / 2)
                     width: opening.width * page.zoom
                     height: opening.height * page.zoom
                     smooth: true
@@ -280,7 +282,7 @@ Item {
             }
             // The page's edge, over all of it, so nothing on it covers a side.
             Rectangle {
-                anchors.fill: parent
+                anchors.fill: page
                 visible: page.visible && page.inHand
                 color: "transparent"
                 radius: page.radius
@@ -386,8 +388,13 @@ Item {
 
     SequentialAnimation {
         id: unfold
-        // The cover swings open.
-        NumberAnimation { target: hinge; property: "angle"; from: 0; to: -165; duration: 520; easing.type: Easing.InOutCubic }
+        // The cover swings open, the page taking the window's shape under
+        // it, and the book moving over to keep the page in the middle.
+        ParallelAnimation {
+            NumberAnimation { target: hinge; property: "angle"; from: 0; to: -165; duration: 520; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: opening; property: "widen"; from: 0; to: 1; duration: 520; easing.type: Easing.InOutCubic }
+            NumberAnimation { target: flying; property: "x"; to: opening.handX; duration: 520; easing.type: Easing.InOutCubic }
+        }
         // The page grows into the window, and is the book.
         ParallelAnimation {
             NumberAnimation { target: flying; property: "x"; to: 0; duration: 300; easing.type: Easing.InOutCubic }
