@@ -11,6 +11,8 @@ Item {
     property var book: ({})
     // In the list, where only the cover's colors and a letter fit.
     property bool small: false
+    // Whether its picture is loaded; a cover never seen needn't be.
+    property bool active: true
 
     readonly property var hues: ["blue", "green", "magenta", "cyan", "red", "yellow"]
     // The same book gets the same color every time.
@@ -48,14 +50,13 @@ Item {
         radius: Math.min(4, theme.radius)
         color: cover.banner && cover.book.tone ? cover.book.tone
              : Qt.tint(theme.background, Qt.rgba(cover.hue.r, cover.hue.g, cover.hue.b, 0.28))
-        border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
         clip: true
         opacity: cover.book.exists === false ? 0.5 : 1
 
         Image {
             id: art
             anchors.fill: parent
-            source: cover.book.cover || ""
+            source: cover.active ? cover.book.cover || "" : ""
             anchors.margins: cover.banner ? Math.round(parent.width * 0.06) : 0
             fillMode: cover.banner ? Image.PreserveAspectFit : Image.PreserveAspectCrop
             asynchronous: true
@@ -117,6 +118,14 @@ Item {
                 height: parent.height
                 color: theme.accent
             }
+        }
+        // Its edge, drawn over the picture, so a white cover on a pale page
+        // still has one.
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: "transparent"
+            border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.18)
         }
     }
     // Finished: a mark in the corner.

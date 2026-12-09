@@ -152,6 +152,8 @@ void Backend::readState() {
                     book.value("series").toString(), book.value("seriesIndex").toDouble(),
                     book.value("seriesOf").toString(), qint64(book.value("length").toDouble()),
                     book.value("lengthOf").toString()};
+        entry.edge = book.value("edgeSpread").isDouble() ? book.value("edge").toDouble(-1) : -1;
+        entry.edgeSpread = book.value("edgeSpread").toDouble();
         for (const QJsonValue &mark : book.value("highlights").toArray()) {
             const QJsonObject m = mark.toObject();
             Highlight h{m.value("section").toInt(), m.value("start").toInt(), m.value("end").toInt(),
@@ -185,7 +187,8 @@ void Backend::save() {
                                  {"progress", entry.progress}, {"finished", entry.finished},
                                  {"added", double(entry.added)}, {"hidden", entry.hidden},
                                  {"rightToLeft", entry.rightToLeft}, {"finishedAt", double(entry.finishedAt)},
-                                 {"tone", entry.tone}, {"toneOf", entry.toneOf},
+                                 {"tone", entry.tone}, {"toneOf", entry.toneOf}, {"edge", entry.edge},
+                                 {"edgeSpread", entry.edgeSpread},
                                  {"series", entry.series}, {"seriesIndex", entry.seriesIndex},
                                  {"seriesOf", entry.seriesOf},
                                  {"length", double(entry.length)}, {"lengthOf", entry.lengthOf},
@@ -236,8 +239,11 @@ void Backend::save() {
         setProblem(Problem::None);
 }
 
+// Saved a moment after the first change, not the last: a library being
+// read in, a change every moment for minutes, is still saved as it goes.
 void Backend::scheduleSave() {
-    m_saveTimer.start();
+    if (!m_saveTimer.isActive())
+        m_saveTimer.start();
 }
 
 // A file as it stands: its size and when it last changed.
@@ -295,7 +301,25 @@ static void bindApart(QHash<QString, std::pair<double, QString>> &tones) {
     }
 }
 
+// The library changed: listed afresh for the window, which reads it as
+// soon as it's told, before anything else hears.
+void Backend::libraryEdited() {
+    m_listedValid = false;
+    emit libraryChanged();
+}
+
 QVariantList Backend::library() const {
+    if (m_listedValid)
+        return m_listed;
+    m_listed = listLibrary();
+    m_listedValid = true;
+    // Kept only for what reads it now: a file gone or come back is seen
+    // the next time round.
+    QTimer::singleShot(0, const_cast<Backend *>(this), [this] { m_listedValid = false; });
+    return m_listed;
+}
+
+QVariantList Backend::listLibrary() const {
     // A series is bound alike: in the color of the first of its volumes here
     // whose cover has one, whatever is filtered out of sight; or, where that
     // cover is all but grey, in a cloth of its own, apart from the others'.
@@ -349,6 +373,9 @@ QVariantList Backend::library() const {
                             // How long it is, in words; 0 until counted.
                             {"length", entry.lengthOf == fileStamp(entry.path) ? double(entry.length) : 0.0},
                             {"tone", entry.toneOf == QFileInfo(coverFile(entry.path)).fileName() ? entry.tone : QString()},
+                            // How light its spine's edge of the cover is; -1 until known.
+                            {"edge", entry.toneOf == QFileInfo(coverFile(entry.path)).fileName() ? entry.edge : -1.0},
+                            {"edgeSpread", entry.edgeSpread},
                             {"cover", QFileInfo::exists(coverFile(entry.path))
                                           ? QUrl::fromLocalFile(coverFile(entry.path)).toString() : QString()},
                             // Its shape, so a cover shown whole is laid out at it; 0 without one.
@@ -774,6 +801,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     int rightToLeft = -1;
     qint64 added = 0;
     QString tone, toneOf;
+    double edge = -1, edgeSpread = 0;
     const auto it = std::find_if(m_library.begin(), m_library.end(),
                                  [&](const Entry &entry) { return entry.path == m_book->path; });
     // Its length as the open book counts it.
@@ -788,6 +816,8 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         added = it->added;
         tone = it->tone;
         toneOf = it->toneOf;
+        edge = it->edge;
+        edgeSpread = it->edgeSpread;
         m_library.erase(it);
     }
     m_library.prepend(Entry{m_book->path, m_book->title, m_book->author, m_book->kindName(), m_section,
@@ -796,6 +826,8 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
                             // Its series as the book just read says, for this version of its file.
                             m_book->series, m_book->seriesIndex, fileStamp(m_book->path),
                             m_book->length(), fileStamp(m_book->path)});
+    m_library.first().edge = edge;
+    m_library.first().edgeSpread = edgeSpread;
     // Enough to find any recent book again without the list becoming an
     // archive; books in a watched folder stay whatever their age.
     int opened = 0;
@@ -821,7 +853,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     updateText();
     emit sectionChanged();
     emit positionChanged();
-    emit libraryChanged();
+    libraryEdited();
     countPages();
 }
 
@@ -842,7 +874,7 @@ void Backend::forgetPath(const QString &path) {
         *it = Entry{path, it->title, it->author, it->kind, 0, it->sections, 0, 0, -1, {}, {}, false, 0, -1, it->added, true};
     else
         m_library.erase(it);
-    emit libraryChanged();
+    libraryEdited();
     scheduleSave();
 }
 
@@ -852,7 +884,7 @@ void Backend::setFinished(const QString &path, bool finished) {
             entry.finished = finished;
             entry.finishedAt = finished ? QDateTime::currentMSecsSinceEpoch() : 0;
             emit statsChanged();
-            emit libraryChanged();
+            libraryEdited();
             scheduleSave();
         }
 }
@@ -887,7 +919,7 @@ void Backend::saveCover(const std::shared_ptr<Book> &book) {
     connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
         watcher->deleteLater();
         if (watcher->result()) {
-            emit libraryChanged();
+            libraryEdited();
             fillTones();
         }
     });
@@ -956,7 +988,7 @@ void Backend::fillCovers() {
                 entry.sections = found.sections;
                 scheduleSave();
             }
-        emit libraryChanged();
+        libraryEdited();
         fillCovers();
     });
     watcher->setFuture(QtConcurrent::run([path, file, directory] {
@@ -1022,6 +1054,24 @@ static QColor coverTone(const QImage &cover) {
     return QColor::fromRgbF(tr / bestWeight, tg / bestWeight, tb / bestWeight);
 }
 
+// How light a cover is where a spine shows it, and how busy: its left edge,
+// above where a cover prints its title, as the shelf draws it.
+static std::pair<double, double> coverEdge(const QImage &cover) {
+    const int w = std::max(1, cover.width() / 10), h = std::max(1, cover.height() * 6 / 10);
+    const QImage strip = cover.copy(0, 0, w, h).scaled(4, 24, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                             .convertToFormat(QImage::Format_RGB32);
+    double sum = 0, squares = 0;
+    const int count = strip.width() * strip.height();
+    for (int y = 0; y < strip.height(); ++y)
+        for (int x = 0; x < strip.width(); ++x) {
+            const QRgb c = strip.pixel(x, y);
+            const double l = (0.2126 * qRed(c) + 0.7152 * qGreen(c) + 0.0722 * qBlue(c)) / 255.0;
+            sum += l, squares += l * l;
+        }
+    const double mean = sum / count;
+    return {mean, std::sqrt(std::max(0.0, squares / count - mean * mean))};
+}
+
 // The colors of the covers saved since they were last looked at, all in one
 // pass off the window's thread.
 void Backend::fillTones() {
@@ -1030,7 +1080,8 @@ void Backend::fillTones() {
     QList<std::pair<QString, QString>> wanted;
     for (const Entry &entry : std::as_const(m_library)) {
         const QString file = coverFile(entry.path);
-        if (entry.toneOf != QFileInfo(file).fileName() && !m_toneTried.contains(file) && QFileInfo::exists(file))
+        if ((entry.toneOf != QFileInfo(file).fileName() || entry.edge < 0) && !m_toneTried.contains(file)
+            && QFileInfo::exists(file))
             wanted.append({entry.path, file});
     }
     if (wanted.isEmpty())
@@ -1038,22 +1089,24 @@ void Backend::fillTones() {
     for (const auto &[path, file] : std::as_const(wanted))
         m_toneTried.insert(file);
     m_toneBusy = true;
-    using Found = QList<std::tuple<QString, QString, QString>>;
+    using Found = QList<std::tuple<QString, QString, QString, std::pair<double, double>>>;
     auto *watcher = new QFutureWatcher<Found>(this);
     connect(watcher, &QFutureWatcher<Found>::finished, this, [this, watcher] {
         watcher->deleteLater();
         m_toneBusy = false;
         bool changed = false;
-        for (const auto &[path, file, tone] : watcher->result())
+        for (const auto &[path, file, tone, edge] : watcher->result())
             for (Entry &entry : m_library)
                 if (entry.path == path && coverFile(path) == file) {
                     entry.tone = tone;
+                    entry.edge = edge.first;
+                    entry.edgeSpread = edge.second;
                     entry.toneOf = QFileInfo(file).fileName();
                     changed = true;
                 }
         if (changed) {
             scheduleSave();
-            emit libraryChanged();
+            libraryEdited();
         }
         fillTones();
     });
@@ -1062,7 +1115,7 @@ void Backend::fillTones() {
         for (const auto &[path, file] : wanted) {
             const QImage image(file);
             const QColor tone = image.isNull() ? QColor() : coverTone(image);
-            found.append({path, file, tone.isValid() ? tone.name() : QString()});
+            found.append({path, file, tone.isValid() ? tone.name() : QString(), image.isNull() ? std::pair{0.3, 0.0} : coverEdge(image)});
         }
         return found;
     }));
@@ -1093,7 +1146,7 @@ void Backend::fillLengths() {
                     entry.length = length;
                     entry.lengthOf = stamp;
                     scheduleSave();
-                    emit libraryChanged();
+                    libraryEdited();
                 }
         fillLengths();
     });
@@ -1129,7 +1182,7 @@ void Backend::fillSeries() {
                     entry.seriesOf = stamp;
                 }
         scheduleSave();
-        emit libraryChanged();
+        libraryEdited();
     });
     watcher->setFuture(QtConcurrent::run([wanted] {
         Found found;
@@ -1201,7 +1254,7 @@ void Backend::scanFolders() {
     });
     changed = changed || m_library.size() != before;
     if (changed) {
-        emit libraryChanged();
+        libraryEdited();
         scheduleSave();
         fillCovers();
     }
@@ -1211,7 +1264,7 @@ void Backend::forget(int index) {
     if (index < 0 || index >= m_library.size())
         return;
     m_library.removeAt(index);
-    emit libraryChanged();
+    libraryEdited();
     scheduleSave();
 }
 
@@ -1242,7 +1295,7 @@ void Backend::close() {
     updateText();
     emit sectionChanged();
     emit positionChanged();
-    emit libraryChanged();
+    libraryEdited();
     countPages();
 }
 
@@ -1752,7 +1805,7 @@ void Backend::remember() {
         m_library.first().finishedAt = QDateTime::currentMSecsSinceEpoch();
         emit statsChanged();
         emit bookFinished();
-        emit libraryChanged();
+        libraryEdited();
     }
     scheduleSave();
 }

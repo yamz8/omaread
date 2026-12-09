@@ -1053,6 +1053,17 @@ private slots:
         // A page's cover is the page's shape; a book without one has none.
         QTRY_VERIFY(aspectOf("pdf") > 0.3 && aspectOf("pdf") < 1.5);
         QCOMPARE(aspectOf("markdown"), 0.0);
+        // And how light it is down the edge a spine shows: a white page's
+        // margin is all but white, and plain; a book without one, not known.
+        const auto edgeOf = [&](const QString &kind, const char *key) {
+            for (const QVariant &book : backend.library())
+                if (book.toMap().value("kind").toString() == kind)
+                    return book.toMap().value(key).toDouble();
+            return -2.0;
+        };
+        QTRY_VERIFY(edgeOf("pdf", "edge") > 0.9);
+        QVERIFY(edgeOf("pdf", "edgeSpread") < 0.1);
+        QCOMPARE(edgeOf("markdown", "edge"), -1.0);
     }
 
     void backendKeepsCoversAndFinishedBooks() {
@@ -2592,6 +2603,86 @@ private slots:
         QCOMPARE(shelf.value(at).toMap().value("path").toString(), path);
         QTRY_VERIFY(window->property("browsing").toBool());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    void windowShelfWorksByMouseAlone() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        for (int i = 0; i < 120; ++i)
+            writeText(books.filePath(QString("book%1.md").arg(i, 3, 10, QChar('0'))),
+                      QString("# Book %1\nText.\n").arg(i, 3, 10, QChar('0')).toUtf8());
+        backend.setFolders({books.path()});
+        backend.setLibraryView("shelf");
+        backend.setLibrarySort("title");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(900, 700);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        auto *bookshelf = item(window->contentItem(), "bookshelf");
+        QTRY_COMPARE(bookshelf->property("count").toInt(), 120);
+        QTRY_VERIFY(bookshelf->property("lastRow").toInt() > 0);
+        // Each read for its title, so the shelf stands still.
+        QTRY_VERIFY(std::all_of(backend.library().cbegin(), backend.library().cend(), [](const QVariant &book) {
+            return book.toMap().value("title").toString().startsWith("Book ");
+        }));
+
+        // Where a book stands on the shelf, in the window.
+        const auto centre = [&](int index) {
+            const int was = bookshelf->property("currentIndex").toInt();
+            bookshelf->setProperty("currentIndex", index);
+            QQuickItem *slot = nullptr;
+            QMetaObject::invokeMethod(bookshelf, "currentBook", Q_RETURN_ARG(QQuickItem *, slot));
+            bookshelf->setProperty("currentIndex", was);
+            return slot ? slot->mapToScene(QPointF(slot->width() / 2, slot->height() / 2)).toPoint() : QPoint();
+        };
+
+        // Held, a book comes out to be looked at, chosen, and goes back when
+        // let go, unopened.
+        const QPoint third = centre(2);
+        QTest::mousePress(window, Qt::LeftButton, {}, third);
+        QTRY_COMPARE(bookshelf->property("peeking").toInt(), 2);
+        QCOMPARE(bookshelf->property("currentIndex").toInt(), 2);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, third);
+        QTRY_COMPARE(bookshelf->property("peeking").toInt(), -1);
+        QVERIFY(!backend.isOpen());
+
+        // The wheel moves a shelf a notch, and back.
+        const QPointF middle(window->width() / 2.0, window->height() / 2.0);
+        QWheelEvent down(middle, window->mapToGlobal(middle), QPoint(), QPoint(0, -120), Qt::NoButton,
+                         Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &down);
+        const double rowHeight = bookshelf->property("rowHeight").toDouble();
+        QTRY_COMPARE(bookshelf->property("contentY").toDouble(), rowHeight);
+        QWheelEvent up(middle, window->mapToGlobal(middle), QPoint(), QPoint(0, 120), Qt::NoButton,
+                       Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &up);
+        QTRY_COMPARE(bookshelf->property("contentY").toDouble(), 0.0);
+
+        // A click opens the book clicked.
+        QTest::mouseClick(window, Qt::LeftButton, {}, centre(4));
+        QTRY_VERIFY(backend.isOpen());
+        QCOMPARE(backend.property("path").toString(), books.filePath("book004.md"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
     void windowScrollsCoversByWholeRows() {

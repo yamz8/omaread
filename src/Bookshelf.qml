@@ -581,9 +581,21 @@ Flickable {
                         horizontalAlignment: Image.AlignLeft
                         verticalAlignment: Image.AlignTop
                         sourceSize.height: 320
+                        // Only the strip the spine shows, as wide at that height
+                        // as the spine is for its own, not the whole picture:
+                        // in steps, so a window being resized doesn't read it
+                        // again at every size.
+                        sourceClipRect: Qt.rect(0, 0, Math.ceil(width * 320 / height / 32 + 0.25) * 32, 320)
                         asynchronous: true
                         cache: true
-                        visible: status === Image.Ready
+                        // Read again at a new size, the strip it had stays till
+                        // the new one's there.
+                        retainWhileLoading: true
+                        property bool had: false
+                        onStatusChanged: if (status !== Image.Loading) had = status === Image.Ready
+                        // Another book's picture, though, isn't kept for this one.
+                        onSourceChanged: had = false
+                        visible: status === Image.Ready || (status === Image.Loading && had)
                     }
                     Image {
                         id: washArt
@@ -599,17 +611,30 @@ Flickable {
                     }
                     // Either, as the title and bands go by.
                     readonly property bool hasArt: edgeArt.visible || washArt.visible
-                    // Darker over a light cover, as its own color says it is,
-                    // so the title reads as well on it as on a dark one.
-                    readonly property real artLight: {
+                    // How light the cover is where the spine shows it, as the
+                    // library measured it; else as its color says; else middling.
+                    readonly property real toneLight: {
                         const t = slot.modelData.tone ? Qt.color(slot.modelData.tone) : null
                         return t ? 0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b : 0.3
                     }
+                    readonly property real artLight: slot.modelData.edge >= 0 ? slot.modelData.edge : toneLight
+                    // A pale cover keeps its paleness and is lettered in dark,
+                    // as a cream or white jacket is; any other is darkened only
+                    // as far as its pale lettering needs, so each keeps its color.
+                    // Either way brought to about the same distance from its
+                    // ink: a pale one lightened to over half, a dark
+                    // one darkened to a little over a quarter, and no further.
+                    // A wash is the whole picture's colors, not its edge's, so
+                    // it's lettered pale and darkened as its color says.
+                    readonly property bool paleArt: hasArt && !washed && artLight > 0.5
                     Rectangle {
                         anchors.fill: parent
                         visible: spine.hasArt
-                        color: Qt.rgba(0, 0, 0, (spine.washed ? 0.34 : 0.42)
-                                              + Math.max(0, Math.min(0.2, (spine.artLight - 0.3) * 0.7)))
+                        // A busy picture a little further, so it doesn't break up the letters.
+                        readonly property real busy: Math.min(0.15, (slot.modelData.edgeSpread || 0) * 0.7)
+                        color: spine.washed ? Qt.rgba(0, 0, 0, 0.34 + Math.max(0, Math.min(0.2, (spine.toneLight - 0.3) * 0.7)))
+                             : spine.paleArt ? Qt.rgba(1, 1, 1, Math.max(0.1, Math.min(0.35, (0.74 - spine.artLight) * 1.4)) + busy)
+                             : Qt.rgba(0, 0, 0, Math.max(0.16, Math.min(0.45, 1 - 0.27 / Math.max(0.01, spine.artLight))) + busy)
                     }
                     // A double rule across the head and foot, printed in the
                     // title's ink, its two lines close as a jacket's are. The
@@ -628,7 +653,8 @@ Flickable {
                             // falls between the screen's pixels and comes out thin
                             // on one book and full on the next; this one doesn't.
                             height: shelf.rule
-                            color: spine.hasArt ? Qt.rgba(0.957, 0.945, 0.918, 0.45)
+                            color: spine.paleArt ? Qt.rgba(0.12, 0.11, 0.1, 0.4)
+                                 : spine.hasArt ? Qt.rgba(0.957, 0.945, 0.918, 0.45)
                                  : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.35)
                         }
                     }
@@ -684,7 +710,7 @@ Flickable {
                     readonly property bool withAuthor: !inSet && surname.length > 1 && spine.width >= 24
                         && authorLength <= spine.height * 0.2
                         && titleWidth.advanceWidth <= (length - authorLength - 8) * (lines > 1 ? 1.7 : 1)
-                    readonly property color ink: shelf.spineStyle === "cloth" ? spine.gilt : spine.hasArt ? "#f4f1ea" : theme.foreground
+                    readonly property color ink: shelf.spineStyle === "cloth" ? spine.gilt : spine.paleArt ? "#1f1c18" : spine.hasArt ? "#f4f1ea" : theme.foreground
                     // The title, down the spine, between the bands: on one line
                     // if it will go, on two across a thick spine, a little
                     // smaller before it's cut short.
@@ -716,7 +742,7 @@ Flickable {
                         // Edged faintly in dark over a picture, so a busy one
                         // doesn't break up its letters.
                         style: spine.hasArt ? Text.Outline : Text.Normal
-                        styleColor: Qt.rgba(0, 0, 0, 0.45)
+                        styleColor: spine.paleArt ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(0, 0, 0, 0.45)
                     }
                     Label {
                         id: byline
@@ -777,6 +803,10 @@ Flickable {
                     height: slot.height
                     visible: slot.angle > 1
                     book: slot.modelData
+                    // Its picture only where it can be seen, or is about to be:
+                    // the chosen book, one held out or under the pointer, and
+                    // any that's turned; not hundreds kept for spines alone.
+                    active: visible || slot.current || slot.held || hover.containsMouse
                     transform: Rotation {
                         origin.x: 0
                         origin.y: front.height / 2

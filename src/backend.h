@@ -434,6 +434,11 @@ private:
         // How long it is, in words, and the file as it was when counted.
         qint64 length = 0;
         QString lengthOf;
+        // How light the cover is along the edge a spine shows, 0 to 1, taken
+        // with its color from the same file; -1 until it's been looked at.
+        double edge = -1;
+        // And how busy it is there: how far its lightness strays, 0 to 0.5.
+        double edgeSpread = 0;
     };
     struct Loaded {
         std::shared_ptr<Book> book;
@@ -494,7 +499,14 @@ private:
     // Each saved cover's width over its height, read from its file's header
     // once: the file's name changes with the book's, so it never goes stale.
     mutable QHash<QString, double> m_coverAspect;
+    // The library as last listed, kept until it changes or the event loop
+    // turns: the window reads it a book at a time, and each read would
+    // otherwise list the whole library again.
+    mutable QVariantList m_listed;
+    mutable bool m_listedValid = false;
     double coverAspect(const QString &file) const;
+    QVariantList listLibrary() const;
+    void libraryEdited();
     void fillTones();
     // Each EPUB's series, read in the background from its package alone.
     bool m_seriesBusy = false;
