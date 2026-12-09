@@ -532,7 +532,13 @@ Flickable {
                     width: slot.place.w
                     height: slot.height
                     radius: Math.min(2, theme.radius)
-                    clip: true
+                    // Leaning, everything on it is drawn with softened edges:
+                    // laid square to the screen's pixels and then turned, a rule
+                    // or a picture's edge would come out in steps. Nothing on
+                    // it reaches past it, so it needn't clip, which would cut
+                    // those edges hard again; only the wash, drawn large, does.
+                    readonly property bool leaning: slot.lean !== 0
+                    clip: washed
                     opacity: slot.modelData.exists === false ? 0.45 : 1
                     color: shelf.spineStyle === "cloth" && (slot.modelData.seriesTone || slot.modelData.tone) ? cloth
                            : Qt.tint(theme.background, Qt.rgba(hue.r, hue.g, hue.b, shelf.spineStyle === "cloth" ? 0.42 : 0.5))
@@ -569,13 +575,14 @@ Flickable {
                     // drawn large, so the spine takes its colors and none of its
                     // shapes. Darkened for the title to stand on. Cloth has none.
                     readonly property bool washed: shelf.spineStyle === "wash"
-                    // The cover's edge from its top, where its picture is: grown
-                    // so its upper part is the spine's height, as the lower part
-                    // is where a cover prints its own title.
+                    // The cover's edge from its top, where its picture is: its
+                    // upper part only, grown to the spine's height, as the lower
+                    // part is where a cover prints its own title.
                     Image {
                         id: edgeArt
                         width: parent.width
-                        height: Math.round(parent.height / 0.6)
+                        height: parent.height
+                        antialiasing: spine.leaning
                         source: shelf.coverEdge ? slot.modelData.cover || "" : ""
                         fillMode: Image.PreserveAspectCrop
                         horizontalAlignment: Image.AlignLeft
@@ -585,7 +592,7 @@ Flickable {
                         // as the spine is for its own, not the whole picture:
                         // in steps, so a window being resized doesn't read it
                         // again at every size.
-                        sourceClipRect: Qt.rect(0, 0, Math.ceil(width * 320 / height / 32 + 0.25) * 32, 320)
+                        sourceClipRect: Qt.rect(0, 0, Math.ceil(width * 192 / height / 32 + 0.25) * 32, 192)
                         asynchronous: true
                         cache: true
                         // Read again at a new size, the strip it had stays till
@@ -605,6 +612,7 @@ Flickable {
                         fillMode: Image.Stretch
                         sourceSize.width: 10
                         smooth: true
+                        antialiasing: spine.leaning
                         asynchronous: true
                         cache: true
                         visible: status === Image.Ready
@@ -630,6 +638,7 @@ Flickable {
                     Rectangle {
                         anchors.fill: parent
                         visible: spine.hasArt
+                        antialiasing: spine.leaning
                         // A busy picture a little further, so it doesn't break up the letters.
                         readonly property real busy: Math.min(0.15, (slot.modelData.edgeSpread || 0) * 0.7)
                         color: spine.washed ? Qt.rgba(0, 0, 0, 0.34 + Math.max(0, Math.min(0.2, (spine.toneLight - 0.3) * 0.7)))
@@ -653,6 +662,7 @@ Flickable {
                             // falls between the screen's pixels and comes out thin
                             // on one book and full on the next; this one doesn't.
                             height: shelf.rule
+                            antialiasing: spine.leaning
                             color: spine.paleArt ? Qt.rgba(0.12, 0.11, 0.1, 0.4)
                                  : spine.hasArt ? Qt.rgba(0.957, 0.945, 0.918, 0.45)
                                  : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.35)
@@ -670,6 +680,7 @@ Flickable {
                             y: index === 0 ? head : index === 1 ? head + 5 : index === 2 ? foot - 4 : foot
                             width: spine.width
                             height: thick ? 2 : 1
+                            antialiasing: spine.leaning
                             color: Qt.rgba(spine.gilt.r, spine.gilt.g, spine.gilt.b, thick ? 0.75 : 0.6)
                         }
                     }
@@ -767,6 +778,7 @@ Flickable {
                     Rectangle {
                         anchors.fill: parent
                         z: 1
+                        antialiasing: spine.leaning
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
                             GradientStop { position: 0; color: Qt.rgba(0, 0, 0, spine.flat ? 0.38 : 0.3) }
@@ -781,6 +793,7 @@ Flickable {
                             height: parent.height
                             visible: spine.hasArt && shelf.spineStyle === "printed"
                             color: Qt.rgba(1, 1, 1, 0.06)
+                            antialiasing: spine.leaning
                         }
                     }
                     // Finished: a dot at the foot, in the accent.
