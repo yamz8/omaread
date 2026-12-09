@@ -2715,6 +2715,19 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, centre(4));
         QTRY_VERIFY(backend.isOpen());
         QCOMPARE(backend.property("path").toString(), books.filePath("book004.md"));
+        // The way back is on the page, at its top: a click on it closes the book.
+        auto *back = qobject_cast<QQuickItem *>(window->findChild<QObject *>("backToLibrary"));
+        QVERIFY(back);
+        QTRY_VERIFY(back->isVisible());
+        QVERIFY(back->mapToScene(QPointF(0, 0)).y() < window->height() / 4);
+        QTest::mouseClick(window, Qt::LeftButton, {}, back->mapToScene(QPointF(back->width() / 2, back->height() / 2)).toPoint());
+        QTRY_VERIFY(!backend.isOpen());
+        QTRY_VERIFY(!back->isVisible());
+        // And the mouse's back button does the same.
+        QTest::mouseClick(window, Qt::LeftButton, {}, centre(4));
+        QTRY_VERIFY(backend.isOpen());
+        QTest::mouseClick(window, Qt::BackButton, {}, QPoint(window->width() / 2, window->height() / 2));
+        QTRY_VERIFY(!backend.isOpen());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 

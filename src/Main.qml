@@ -1876,6 +1876,9 @@ ApplicationWindow {
                 Item {
                     id: turnArea
                     anchors.fill: parent
+                    // A page drawn edge to edge keeps clear of the way back to
+                    // the library above it; a flowing book's own margin has room.
+                    anchors.topMargin: backend.paged ? backTo.height : 0
                     anchors.bottomMargin: statusBar.height + (findBar.visible ? findBar.height : 0)
                     // A page turning over comes toward the reader, and may
                     // stand a little past the reading area as it does.
@@ -2480,6 +2483,55 @@ ApplicationWindow {
                                 : qsTr("%1 of %2").arg(win.number(backend.hitIndex + 1)).arg(win.number(backend.hitCount))
                         }
                     }
+                }
+
+                // The way back to the library, where a reader looks for it,
+                // at the top of the page's start: in the running foot's type,
+                // over the chapter's name, as far from the top as that is from
+                // the bottom. Its arrow turns with a right-to-left language.
+                Item {
+                    id: backTo
+                    visible: backend.open
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: statusBar.edge
+                    anchors.rightMargin: statusBar.edge
+                    height: statusBar.height
+                    Label {
+                        objectName: "backToLibrary"
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        horizontalAlignment: Text.AlignLeft
+                        text: "‹ " + qsTr("Library")
+                        color: backArea.containsMouse ? theme.foreground : win.muted
+                        font: chapterLabel.font
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Back to the library")
+                        Accessible.onPressAction: if (!win.busy) win.closeBook()
+                        MouseArea {
+                            id: backArea
+                            // A little past the words, so it's easy to hit.
+                            anchors.fill: parent
+                            anchors.margins: -6
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (!win.busy) win.closeBook()
+                            ToolTip.visible: containsMouse
+                            ToolTip.delay: 600
+                            ToolTip.text: qsTr("Back to the library  (Esc)")
+                        }
+                    }
+                }
+                // A mouse's back button goes back to the library, as it goes
+                // back a page in a browser. It takes no other button, so the
+                // page under it keeps every click and the pointer.
+                MouseArea {
+                    anchors.fill: parent
+                    z: 10
+                    enabled: backend.open
+                    acceptedButtons: Qt.BackButton
+                    onClicked: if (!win.busy) win.closeBook()
                 }
 
                 Item {
