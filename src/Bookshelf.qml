@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Shapes
 
 // The library as a bookshelf: each book standing on a ledge, as thick as
 // its file is large, row after row, spine out or, as a shop shows them,
@@ -485,102 +484,6 @@ Flickable {
                 gradient: Gradient {
                     GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.45 * shelf.shade) }
                     GradientStop { position: 1; color: "transparent" }
-                }
-            }
-        }
-    }
-
-    // Begun but not finished: the tail of the book's ribbon, as a sewn
-    // ribbon's shows, out from under its foot. It comes out of the book's
-    // shadow, lies lit across the board's top, catches the light where it
-    // turns over the rounded edge, goes down the front into shade, and
-    // hangs free a little below, cut in a V. Silk is soft, so the free end
-    // sways a touch, each book's its own way, rather than hanging plumb.
-    // A deep red, as ribbons are, from the theme's own red. It stays on
-    // the board, where it lies, when its book is lifted or turned.
-    Repeater {
-        model: shelf.count
-        delegate: Item {
-            id: ribbon
-            required property int index
-            readonly property var book: shelf.model[index] || ({})
-            readonly property var place: shelf.layout.slots[index] || { x: 0, row: 0, w: 0, h: 0, span: 0 }
-            readonly property real shown: shelf.shown(place.w, shelf.coverWidth(book, place.h), shelf.resting)
-            readonly property real start: place.x + Math.max(0, (place.span - shown) / 2)
-            readonly property int along: Math.round(shown * 0.62)
-            readonly property real floor: shelf.floorOf(place.row)
-            // The board's top as seen from a little above, its front, and
-            // what hangs below it.
-            readonly property int lying: shelf.surface - shelf.setBack
-            readonly property int front: lying + shelf.edge
-            readonly property int hang: 12
-            readonly property real notch: 3.5
-            readonly property real sway: ((index * 37) % 7 - 3) * 0.6
-            readonly property color dye: theme.colors.red || theme.accent
-            readonly property color silk: Qt.hsla(dye.hslHue, Math.min(0.62, dye.hslSaturation), 0.4, 1)
-            // Its outline: straight where it lies on the board, then the
-            // free end curving off by its sway to the V.
-            readonly property string outline: {
-                const w = width, f = front, h = height, d = sway
-                return "M 0 0 L " + w + " 0 L " + w + " " + f
-                    + " C " + w + " " + (f + h * 0.5 - f * 0.5) + " " + (w + d) + " " + (h - notch * 1.5) + " " + (w + d) + " " + h
-                    + " L " + (w / 2 + d) + " " + (h - notch)
-                    + " L " + d + " " + h
-                    + " C " + d + " " + (h - notch * 1.5) + " 0 " + (f + h * 0.5 - f * 0.5) + " 0 " + f + " Z"
-            }
-            visible: place.span > 0 && book.started === true && book.finished !== true
-            opacity: shelf.settled
-            // Over the shade the board casts below it, so its end keeps its red.
-            z: 11
-            x: win.rightToLeft ? shelf.width - start - along - width : start + along
-            y: Math.round(floor)
-            width: 5
-            height: front + hang
-            // The light falls from the reading side, so in a right-to-left
-            // window it falls from the other side, sway and all.
-            transform: Scale { xScale: win.rightToLeft ? -1 : 1; origin.x: ribbon.width / 2 }
-
-            // Its shadow on the board's front, away from the light.
-            Rectangle {
-                x: parent.width
-                y: ribbon.lying + 2
-                width: 3
-                height: shelf.edge - 2
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.3 * shelf.shade) }
-                    GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0) }
-                }
-            }
-            Shape {
-                anchors.fill: parent
-                preferredRendererType: Shape.CurveRenderer
-                // The light down it: out of the book's shadow, lit on the
-                // board, brightest over the edge, into shade down the front.
-                ShapePath {
-                    strokeColor: "transparent"
-                    fillGradient: LinearGradient {
-                        x1: 0; y1: 0; x2: 0; y2: ribbon.height
-                        GradientStop { position: 0; color: Qt.darker(ribbon.silk, 1.6) }
-                        GradientStop { position: 3 / ribbon.height; color: Qt.darker(ribbon.silk, 1.1) }
-                        GradientStop { position: (ribbon.lying - 2) / ribbon.height; color: Qt.lighter(ribbon.silk, 1.12) }
-                        GradientStop { position: (ribbon.lying + 0.5) / ribbon.height; color: Qt.lighter(ribbon.silk, 1.32) }
-                        GradientStop { position: (ribbon.lying + 3) / ribbon.height; color: ribbon.silk }
-                        GradientStop { position: ribbon.front / ribbon.height; color: Qt.darker(ribbon.silk, 1.25) }
-                        GradientStop { position: 1; color: Qt.darker(ribbon.silk, 1.15) }
-                    }
-                    PathSvg { path: ribbon.outline }
-                }
-                // The silk's sheen across it, lit on the side the light comes from.
-                ShapePath {
-                    strokeColor: "transparent"
-                    fillGradient: LinearGradient {
-                        x1: 0; y1: 0; x2: ribbon.width; y2: 0
-                        GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.1) }
-                        GradientStop { position: 0.35; color: Qt.rgba(1, 1, 1, 0.05) }
-                        GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.22) }
-                    }
-                    PathSvg { path: ribbon.outline }
                 }
             }
         }
