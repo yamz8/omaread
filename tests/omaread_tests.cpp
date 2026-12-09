@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -3087,7 +3088,52 @@ private slots:
             QVERIFY2(!menu->property("forBook").toBool(), name);
             QMetaObject::invokeMethod(menu, "close");
             QTRY_VERIFY(!menu->property("visible").toBool());
+            // A double click opens the book clicked, and Escape puts it back.
+            QQuickItem *third = nullptr;
+            QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, third), Q_ARG(int, 2));
+            QVERIFY2(third, name);
+            const QString wanted = window->property("shelf").toList()[2].toMap().value("path").toString();
+            QTest::mouseDClick(window, Qt::LeftButton, {}, third->mapToScene(QPointF(third->width() / 2, third->height() / 2)).toPoint());
+            QTRY_VERIFY2(backend.isOpen(), name);
+            QCOMPARE(backend.path(), wanted);
+            QTRY_VERIFY(!window->findChild<QObject *>("opening")->property("running").toBool());
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(window->property("browsing").toBool());
+            QTRY_VERIFY(!window->findChild<QObject *>("opening")->property("running").toBool());
         }
+
+        // A search that matches nothing says so, in the words searched for.
+        QTest::keyClick(window, Qt::Key_Slash);
+        typeInto(window, "zzz");
+        QTRY_COMPARE(window->property("shelf").toList().size(), 0);
+        // Through the items as drawn: a view's items aren't all its children.
+        const std::function<bool(QQuickItem *, const QString &)> shownIn = [&](QQuickItem *at, const QString &text) {
+            if (!at->isVisible())
+                return false;
+            if (at->property("text").toString() == text)
+                return true;
+            for (QQuickItem *child : at->childItems())
+                if (shownIn(child, text))
+                    return true;
+            return false;
+        };
+        const auto shown = [&](const QString &text) { return shownIn(window->contentItem(), text); };
+        QTRY_VERIFY(shown(QString::fromUtf8("No books match \u201czzz\u201d.")));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(window->property("shelf").toList().size(), 6);
+
+        // A file dropped on the window opens.
+        QTemporaryDir elsewhere;
+        const QString dropped = writeText(elsewhere.filePath("dropped.md"), "# Dropped\nText.\n");
+        QMimeData data;
+        data.setUrls({QUrl::fromLocalFile(dropped)});
+        const QPointF middle(window->width() / 2, window->height() / 2);
+        QDragEnterEvent enter(middle, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &enter);
+        QDropEvent drop(middle, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &drop);
+        QTRY_VERIFY(backend.isOpen());
+        QCOMPARE(backend.title(), QString("Dropped"));
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
