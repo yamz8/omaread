@@ -489,6 +489,117 @@ Flickable {
         }
     }
 
+    // Begun but not finished: the tail of the book's ribbon, as a sewn
+    // ribbon's shows, out from under its foot. It lies across the board's
+    // top, lit, catches the light on the board's rounded edge, hangs down
+    // its front into shade, and ends a little below in a V. A deep red, as
+    // ribbons are, from the theme's own red, with a sheen across it. It
+    // stays on the board, where it lies, when its book is lifted or turned.
+    Repeater {
+        model: shelf.count
+        delegate: Item {
+            id: ribbon
+            required property int index
+            readonly property var book: shelf.model[index] || ({})
+            readonly property var place: shelf.layout.slots[index] || { x: 0, row: 0, w: 0, h: 0, span: 0 }
+            readonly property real shown: shelf.shown(place.w, shelf.coverWidth(book, place.h), shelf.resting)
+            readonly property real start: place.x + Math.max(0, (place.span - shown) / 2)
+            readonly property int along: Math.round(shown * 0.62)
+            readonly property real floor: shelf.floorOf(place.row)
+            // From under the foot to the board's front edge, as the top is
+            // seen from a little above; then the front; then what hangs.
+            readonly property int lying: shelf.surface - shelf.setBack
+            readonly property int hang: 11
+            readonly property int notch: 4
+            readonly property color dye: theme.colors.red || theme.accent
+            readonly property color silk: Qt.hsla(dye.hslHue, Math.min(0.62, dye.hslSaturation), 0.4, 1)
+            visible: place.span > 0 && book.started === true && book.finished !== true
+            opacity: shelf.settled
+            // Over the shade the board casts below it, so its end keeps its red.
+            z: 11
+            x: win.rightToLeft ? shelf.width - start - along - width : start + along
+            y: Math.round(floor)
+            width: 6
+            height: lying + shelf.edge + hang
+
+            // Across the board's top, in the light.
+            Rectangle {
+                width: parent.width
+                height: ribbon.lying
+                gradient: Gradient {
+                    // Shaded where it comes from under the book.
+                    GradientStop { position: 0; color: Qt.darker(ribbon.silk, 1.35) }
+                    GradientStop { position: 0.5; color: Qt.lighter(ribbon.silk, 1.08) }
+                    GradientStop { position: 1; color: Qt.lighter(ribbon.silk, 1.12) }
+                }
+            }
+            // Over the rounded edge, where the light catches it.
+            Rectangle {
+                y: ribbon.lying - 1
+                width: parent.width
+                height: 2
+                color: Qt.lighter(ribbon.silk, 1.4)
+            }
+            // Down the front, into the board's shade.
+            Rectangle {
+                y: ribbon.lying + 1
+                width: parent.width
+                height: shelf.edge - 1
+                gradient: Gradient {
+                    GradientStop { position: 0; color: ribbon.silk }
+                    GradientStop { position: 1; color: Qt.darker(ribbon.silk, 1.3) }
+                }
+            }
+            // Its shadow on the board's front, away from the light.
+            Rectangle {
+                x: win.rightToLeft ? -width : parent.width
+                y: ribbon.lying + 1
+                width: 2
+                height: shelf.edge - 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0 : 0.35 * shelf.shade) }
+                    GradientStop { position: 1; color: Qt.rgba(0, 0, 0, win.rightToLeft ? 0.35 * shelf.shade : 0) }
+                }
+            }
+            // The silk's sheen, across it, over all but the cut end.
+            Rectangle {
+                width: parent.width
+                height: ribbon.lying + shelf.edge
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.12) }
+                    GradientStop { position: 0.4; color: Qt.rgba(1, 1, 1, 0.04) }
+                    GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.2) }
+                }
+            }
+            // Hanging free below the board, its end cut in a V: each half
+            // cut on a slant up to the middle, the right half the left
+            // one mirrored.
+            Repeater {
+                model: 2
+                delegate: Item {
+                    required property int index
+                    x: index * Math.floor(ribbon.width / 2)
+                    y: ribbon.lying + shelf.edge
+                    width: Math.ceil(ribbon.width / 2)
+                    height: ribbon.hang
+                    clip: true
+                    transform: Scale { xScale: index === 0 ? 1 : -1; origin.x: width / 2 }
+                    Rectangle {
+                        y: -ribbon.hang
+                        width: parent.width * 3
+                        height: ribbon.hang * 2
+                        transformOrigin: Item.BottomLeft
+                        rotation: -Math.atan2(ribbon.notch, parent.width) * 180 / Math.PI
+                        antialiasing: true
+                        color: Qt.darker(ribbon.silk, 1.15)
+                    }
+                }
+            }
+        }
+    }
+
     // A right click on the wall, between the books or past the last.
     MouseArea {
         width: shelf.contentWidth
@@ -525,7 +636,7 @@ Flickable {
             opacity: (current && opening.away ? 0 : 1) * shelf.settled
             // A shelf's last book leans; chosen, held or opened, it stands up
             // straight first, and leans back once let be. It leans from its
-            // foot's corner nearest its neighbour, its click and ribbon with it.
+            // foot's corner nearest its neighbour, its click with it.
             property real lean: current || held ? 0 : place.lean || 0
             Behavior on lean { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
             transform: Rotation {
@@ -867,54 +978,6 @@ Flickable {
                         origin.y: front.height / 2
                         axis { x: 0; y: 1; z: 0 }
                         angle: 90 - slot.angle
-                    }
-                }
-            }
-
-            // Begun but not finished: a silk ribbon out of the head, where it
-            // was left, its end cut in a V; a deep red, as ribbons are, from
-            // the theme's own red, with a sheen down it.
-            Item {
-                id: ribbon
-                visible: slot.modelData.started === true && slot.modelData.finished !== true
-                opacity: 1 - slot.angle / 20
-                readonly property int notch: 4
-                readonly property color dye: theme.colors.red || theme.accent
-                readonly property color silk: Qt.hsla(dye.hslHue, Math.min(0.62, dye.hslSaturation), 0.4, 1)
-                x: box.x + Math.round(slot.place.w * 0.62)
-                y: box.y - 13
-                width: Math.max(7, Math.round(slot.place.w * 0.2))
-                height: 16
-                // Its two points, each half cut on a slant down to the middle,
-                // the right half the left one mirrored.
-                Repeater {
-                    model: 2
-                    delegate: Item {
-                        required property int index
-                        x: index * Math.floor(ribbon.width / 2)
-                        width: Math.ceil(ribbon.width / 2)
-                        height: ribbon.height
-                        clip: true
-                        transform: Scale { xScale: index === 0 ? 1 : -1; origin.x: width / 2 }
-                        Rectangle {
-                            width: parent.width * 3
-                            height: ribbon.height * 2
-                            transformOrigin: Item.TopLeft
-                            rotation: Math.atan2(ribbon.notch, parent.width) * 180 / Math.PI
-                            color: ribbon.silk
-                        }
-                    }
-                }
-                // The sheen, and its shade on the side away from the light.
-                Rectangle {
-                    y: ribbon.notch
-                    width: parent.width
-                    height: parent.height - ribbon.notch
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.0) }
-                        GradientStop { position: 0.35; color: Qt.rgba(1, 1, 1, 0.16) }
-                        GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.22) }
                     }
                 }
             }
