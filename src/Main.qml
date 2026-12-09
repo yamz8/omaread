@@ -488,7 +488,7 @@ ApplicationWindow {
         bookshelf.peeking = -1
         shelfSearch.text = ""
         searchOpen = false
-        const shown = shelfView === bookshelf ? bookshelf.currentBook() : null
+        const shown = shelfView === bookshelf ? bookshelf.currentBook() : shelfView.currentItem
         if (shown && backend.transition !== "none" && book.exists) {
             const from = shown.coverPlace(opening)
             opening.start(book, from.rect, from.angle, from.spine, from.spineRatio)
@@ -998,7 +998,9 @@ ApplicationWindow {
         view.forceActiveFocus()
     }
     function leave() {
-        if (chosenLink)
+        if (opening.running && !opening.closing)
+            opening.wantsBack = true
+        else if (chosenLink)
             letLinkGo()
         else if (panelView)
             setPanelView(false)
@@ -1013,21 +1015,29 @@ ApplicationWindow {
         else if (backend.open)
             closeBook()
     }
-    // A book read from the shelf goes back to it, as it came, unless pages
-    // are set to change at once; otherwise the library is simply there.
+    // A book goes back to the library as it came, to its place on the
+    // shelf or among the covers or in the list, unless pages are set to
+    // change at once.
     function closeBook() {
         const path = backend.path
         const book = backend.library.find(b => b.path === path)
-        if (!book || shelfView !== bookshelf || backend.transition === "none"
+        if (!book || backend.transition === "none"
                 || !opening.close(book, () => {
-                       // The book's place once the shelf has it again: chosen,
-                       // and its row in sight.
+                       // The book's place once the library has it again:
+                       // chosen, and in sight.
                        const at = win.shelf.findIndex(b => b.path === path)
                        if (at < 0)
                            return null
-                       bookshelf.currentIndex = at
-                       bookshelf.showNow(at)
-                       const shown = bookshelf.currentBook()
+                       if (shelfView === bookshelf) {
+                           bookshelf.currentIndex = at
+                           bookshelf.showNow(at)
+                           const shown = bookshelf.currentBook()
+                           return shown ? shown.coverPlace(opening) : null
+                       }
+                       shelfView.currentIndex = at
+                       shelfView.positionViewAtIndex(at, shelfView === shelfGrid ? GridView.Contain : ListView.Contain)
+                       shelfView.forceLayout()
+                       const shown = shelfView.currentItem
                        return shown ? shown.coverPlace(opening) : null
                    }))
             backend.close()
@@ -1065,7 +1075,8 @@ ApplicationWindow {
     Shortcut { sequence: "F"; enabled: !win.busy; onActivated: win.visibility === Window.FullScreen ? win.showNormal() : win.showFullScreen() }
     Shortcut {
         sequence: "Escape"
-        enabled: !win.busy
+        // And while a book opens, to take it back once it has.
+        enabled: !win.busy || (opening.running && !opening.closing)
         onActivated: win.leave()
     }
     Shortcut { sequences: [StandardKey.Copy]; enabled: backend.open; onActivated: win.copy() }
@@ -1326,6 +1337,10 @@ ApplicationWindow {
                                 width: GridView.view.cellWidth
                                 height: GridView.view.cellHeight
                                 readonly property bool current: GridView.isCurrentItem
+                                // Where its cover is, for the opening to take it up from.
+                                function coverPlace(target) {
+                                    return { rect: cardCover.place(target), angle: 0, spine: null, spineRatio: 0 }
+                                }
                                 // Read out as a screen reader meets it: the book, and how far it's read.
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: win.bookDescription(card.modelData)
@@ -1343,9 +1358,12 @@ ApplicationWindow {
                                     anchors.margins: 12
                                     spacing: 6
                                     BookCover {
+                                        id: cardCover
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: Math.round(width * 1.5)
                                         book: card.modelData
+                                        // Carried off to be read, its place is empty.
+                                        opacity: card.current && opening.away ? 0 : 1
                                     }
                                     Label {
                                         Layout.fillWidth: true
@@ -1374,7 +1392,7 @@ ApplicationWindow {
                                             win.askMenu(card.index, shelfGrid, at.x, at.y)
                                         }
                                     }
-                                    onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) backend.openFile(card.modelData.path) }
+                                    onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) { shelfGrid.currentIndex = card.index; win.openShelf() } }
                                 }
                             }
                         }
@@ -1418,6 +1436,9 @@ ApplicationWindow {
                                 Accessible.name: win.bookDescription(row.modelData)
                                 Accessible.selected: ListView.isCurrentItem
                                 Accessible.onPressAction: backend.openFile(row.modelData.path)
+                                function coverPlace(target) {
+                                    return { rect: rowCover.place(target), angle: 0, spine: null, spineRatio: 0 }
+                                }
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -1425,10 +1446,12 @@ ApplicationWindow {
                                     anchors.rightMargin: 16
                                     spacing: 14
                                     BookCover {
+                                        id: rowCover
                                         Layout.preferredHeight: row.height - 12
                                         Layout.preferredWidth: Math.round((row.height - 12) / 1.5)
                                         book: row.modelData
                                         small: true
+                                        opacity: row.ListView.isCurrentItem && opening.away ? 0 : 1
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -1473,7 +1496,7 @@ ApplicationWindow {
                                             win.askMenu(row.index, shelfList, at.x, at.y)
                                         }
                                     }
-                                    onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) backend.openFile(row.modelData.path) }
+                                    onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) { shelfList.currentIndex = row.index; win.openShelf() } }
                                 }
                             }
                         }
@@ -2703,6 +2726,7 @@ ApplicationWindow {
         BookOpening {
             id: opening
             objectName: "opening"
+            onBackAsked: win.closeBook()
             anchors.fill: parent
             reader: readerPane
             column: backend.paged ? 0 : prose.width + 64

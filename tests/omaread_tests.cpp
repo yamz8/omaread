@@ -2842,6 +2842,34 @@ private slots:
         const int at = bookshelf->property("currentIndex").toInt();
         QCOMPARE(shelf.value(at).toMap().value("path").toString(), path);
         QTRY_VERIFY(window->property("browsing").toBool());
+
+        // Esc while it's still opening isn't lost: open, it goes back.
+        QTest::keyClick(window, Qt::Key_Return);
+        // Off once its spine is pictured, a frame or so.
+        QTRY_VERIFY(opening->property("running").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(opening->property("closing").toBool());
+        QTRY_VERIFY(!opening->property("running").toBool());
+        QVERIFY(!backend.isOpen());
+
+        // From the covers and the list, the book is carried as from the
+        // shelf, and goes back to its place there, chosen.
+        for (const char *view : {"grid", "list"}) {
+            backend.setLibraryView(view);
+            auto *shown = item(window->contentItem(), qstrcmp(view, "grid") == 0 ? "shelf" : "shelfList");
+            QTRY_VERIFY(shown->isVisible());
+            shown->setProperty("currentIndex", 1);
+            QTest::keyClick(window, Qt::Key_Return);
+            QVERIFY2(opening->property("running").toBool(), view);
+            QTRY_VERIFY(backend.isOpen());
+            QTRY_VERIFY(!opening->property("running").toBool());
+            const QString opened = backend.property("path").toString();
+            QTest::keyClick(window, Qt::Key_Escape);
+            QVERIFY2(opening->property("running").toBool(), view);
+            QTRY_VERIFY(!opening->property("running").toBool());
+            const QVariantList books = window->property("shelf").toList();
+            QCOMPARE(books.value(shown->property("currentIndex").toInt()).toMap().value("path").toString(), opened);
+        }
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 

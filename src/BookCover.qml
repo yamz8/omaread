@@ -42,6 +42,12 @@ Item {
     // The cover shown whole, as large as the room allows, standing on its
     // foot in the middle, as books of other shapes stand on a shelf.
     readonly property bool wider: width > 0 && height > 0 && shape > width / height
+    // Where the cover itself is drawn, in target's terms: the board, not the
+    // room it stands in.
+    function place(target) {
+        const at = board.mapToItem(target, 0, 0, board.width, board.height)
+        return Qt.rect(at.x, at.y, at.width, at.height)
+    }
 
     Rectangle {
         id: board

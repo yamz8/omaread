@@ -25,6 +25,10 @@ Item {
     // Closing: the page as it was left, held still while the book behind
     // closes.
     property bool closing: false
+    // Asked to go back while still opening: it goes once it's open, the
+    // key not lost.
+    property bool wantsBack: false
+    signal backAsked()
     // Whether the book's own place on the shelf stands empty: all the way
     // out and back, but for the last of its turn home, as its spine shows.
     property bool landing: false
@@ -58,6 +62,7 @@ Item {
         opening.fromAngle = angle
         opening.opened = false
         opening.waiting = false
+        opening.wantsBack = false
         opening.opacity = 1
         flying.opacity = 1
         // Placed where it stands before anything is drawn, so the first
@@ -412,6 +417,7 @@ Item {
         giveUp.stop()
         backend.holdOpening(false)
         backend.holdContents(false)
+        wantsBack = false
         motion.stop()
         unfold.stop()
         opened = false
@@ -449,6 +455,14 @@ Item {
             }
         }
         // Over the book itself, now the same picture; gone at once.
-        ScriptAction { script: { opening.opacity = 0; opening.opened = false; backend.holdContents(false) } }
+        ScriptAction {
+            script: {
+                opening.opacity = 0
+                opening.opened = false
+                backend.holdContents(false)
+            }
+        }
+        // Once it has ended, as the way back can't start while it runs.
+        onFinished: if (opening.wantsBack) { opening.wantsBack = false; opening.backAsked() }
     }
 }
