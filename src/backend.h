@@ -320,8 +320,9 @@ public:
     // Where the library is kept, for the commands, which read it as it is.
     static QString stateFile();
     // What a chapter named only by its number begins with, from its text:
-    // the first line that isn't the heading, cut at a word to about a line.
-    static QString openingWords(const QString &plain);
+    // the first line that isn't its heading or those of the parts it is in,
+    // cut at a word to about a line.
+    static QString openingWords(const QString &plain, const QStringList &headings = {});
     Q_INVOKABLE void removeBookmark(int index);
     Q_INVOKABLE bool goBack();
     Q_INVOKABLE bool goForward();

@@ -3135,14 +3135,28 @@ ApplicationWindow {
             }
             return 0
         }
+        // The list is made anew, and would go back to its top: it keeps its
+        // place, since what is above the part is as it was, and the part
+        // stays in sight.
         function setFolded(entry, folded) {
             const open = Object.assign({}, unfolded)
             if (folded)
                 delete open[entry]
             else
                 open[entry] = true
+            const kept = chapters.contentY
             unfolded = open
             chapters.currentIndex = rowOf(entry)
+            chapters.contentY = kept
+            chapters.positionViewAtIndex(chapters.currentIndex, ListView.Contain)
+        }
+        // The chapter being read and the parts it is in: a part folded over
+        // it is marked as the chapter would be.
+        readonly property var readingIn: {
+            const path = []
+            for (let at = backend.tocIndex; at >= 0 && at < parents.length; at = parents[at])
+                path.push(at)
+            return path
         }
         function foldable(entry) { return entry >= 0 && toc[entry].chapters > 0 }
         function isFolded(entry) { return foldable(entry) && unfolded[entry] !== true }
@@ -3250,7 +3264,8 @@ ApplicationWindow {
                     readonly property bool inner: heading && entry.parent >= 0 && contents.toc[entry.parent].chapters > 0
                                                   && contents.rows.indexOf(entry.parent) >= 0
                     readonly property bool reading: modelData === backend.tocIndex
-                    readonly property bool read: modelData < backend.tocIndex && !heading
+                                                    || (folded && contents.readingIn.indexOf(modelData) >= 0)
+                    readonly property bool read: modelData < backend.tocIndex && !heading && !reading
                     readonly property string page: heading ? "" : contents.pageOf(entry.section)
                     readonly property color ink: reading ? theme.accent
                                                  : read || entry.front ? win.muted : theme.foreground

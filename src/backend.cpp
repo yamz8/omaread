@@ -384,13 +384,17 @@ static QString chapterTitle(const QString &title) {
     return number.isEmpty() ? title : Backend::tr("Chapter %1").arg(number);
 }
 
-QString Backend::openingWords(const QString &plain) {
+QString Backend::openingWords(const QString &plain, const QStringList &headings) {
     static const QRegularExpression breaks(QStringLiteral("[\\n\\x{2028}\\x{2029}]"));
     constexpr int longest = 40;
     int skipped = 0;
     for (const QString &raw : plain.split(breaks, Qt::SkipEmptyParts)) {
         const QString line = raw.simplified();
         if (line.isEmpty())
+            continue;
+        if (std::any_of(headings.begin(), headings.end(), [&line](const QString &heading) {
+                return line.compare(heading.simplified(), Qt::CaseInsensitive) == 0;
+            }))
             continue;
         // The heading as the chapter prints it, its number alone or with a
         // word or two, comes first, and isn't what it begins with.
@@ -837,8 +841,12 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     // the parts it is in, their headings come first and are passed over;
     // starting partway through, or shared with another chapter, it would
     // show another's words.
+    // A paged book's pages are pictures, read again for their words one by
+    // one, and its outline names what it holds.
     QThreadPool::globalInstance()->start([book = m_book, self = QPointer<Backend>(this)] {
         book->preparePlainText();
+        if (book->paged())
+            return;
         const QList<TocEntry> &toc = book->toc;
         const auto beginsSection = [&toc](int i) {
             if (!toc[i].fragment.isEmpty())
@@ -855,8 +863,15 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         bool any = false;
         for (int i = 0; i < toc.size(); ++i) {
             const TocEntry &entry = toc[i];
-            openings << (beginsSection(i) && !bareNumber(entry.title).isEmpty()
-                             ? openingWords(book->plainText(entry.section)) : QString());
+            if (!beginsSection(i) || bareNumber(entry.title).isEmpty()) {
+                openings << QString();
+                continue;
+            }
+            // The headings of the parts it shares its section with come first.
+            QStringList headings;
+            for (int j = i - 1; j >= 0 && toc[j].section == entry.section; --j)
+                headings << toc[j].title;
+            openings << openingWords(book->plainText(entry.section), headings);
             any = any || !openings.last().isEmpty();
         }
         if (any)

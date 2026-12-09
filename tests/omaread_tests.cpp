@@ -1691,6 +1691,10 @@ private slots:
         QCOMPARE(Backend::openingWords("XII\nOne, two, three, four, five, six, seven, eight, nine."),
                  QString("One, two, three, four, five, six, seven…"));
         QCOMPARE(Backend::openingWords(""), QString());
+        // A part's heading, however long, isn't where its first chapter begins.
+        QCOMPARE(Backend::openingWords("Book One: The History of a Family\nI\nHappy families are all alike in their way.",
+                                       {"I", "Book One: The History of a Family"}),
+                 QString("Happy families are all alike in their…"));
 
         QTemporaryDir dir, files;
         FakePicker picker;
@@ -1791,6 +1795,84 @@ private slots:
         QTRY_VERIFY(contents->property("opened").toBool());
         QCOMPARE(chapters->property("count").toInt(), 5);
         QCOMPARE(chapters->property("currentIndex").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!contents->property("visible").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowKeepsItsPlaceUnfoldingAPart() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.setTransition("none");
+
+        // Forty parts of three chapters, read in the last: more lines than
+        // the dialog holds.
+        QString markdown;
+        for (int part = 1; part <= 40; ++part) {
+            markdown += QString("# Part %1\n\n").arg(part);
+            for (int chapter = 1; chapter <= 3; ++chapter)
+                markdown += QString("## Chapter %1.%2\n\nWords of the chapter.\n\n").arg(part).arg(chapter);
+        }
+        backend.openFile(writeText(files.filePath("long.md"), markdown.toUtf8()));
+        QTRY_VERIFY(backend.isOpen());
+        backend.goToEntry(backend.toc().size() - 1);
+        QTRY_COMPARE(backend.tocIndex(), int(backend.toc().size()) - 1);
+
+        auto *contents = window->findChild<QObject *>("contents");
+        auto *chapters = qobject_cast<QQuickItem *>(window->findChild<QObject *>("chapters"));
+        QTest::keyClick(window, Qt::Key_T);
+        QTRY_VERIFY(contents->property("opened").toBool());
+        QCOMPARE(chapters->property("count").toInt(), 43);
+        QTRY_VERIFY(chapters->property("contentY").toDouble() > 0);
+        const auto current = [&] { return qobject_cast<QQuickItem *>(chapters->property("currentItem").value<QObject *>()); };
+        const auto onScreen = [&](QQuickItem *row) {
+            const double top = row->y() - chapters->property("contentY").toDouble();
+            return top >= -0.5 && top + row->height() <= chapters->height() + 0.5;
+        };
+        // Up to a part well down the list; Right opens it where it stands,
+        // its chapters below it.
+        for (int i = 0; i < 8; ++i)
+            QTest::keyClick(window, Qt::Key_Up);
+        const int part = chapters->property("currentIndex").toInt();
+        QVERIFY(onScreen(current()));
+        const double at = current()->y() - chapters->property("contentY").toDouble();
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(chapters->property("count").toInt(), 46);
+        QCOMPARE(chapters->property("currentIndex").toInt(), part);
+        QTRY_COMPARE(current()->y() - chapters->property("contentY").toDouble(), at);
+        // Left folds it again in place.
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(chapters->property("count").toInt(), 43);
+        QTRY_COMPARE(current()->y() - chapters->property("contentY").toDouble(), at);
+        // A click on a folded part opens it out in place too.
+        QTest::keyClick(window, Qt::Key_Up);
+        QQuickItem *row = current();
+        QVERIFY(onScreen(row));
+        const double clickedAt = row->y() - chapters->property("contentY").toDouble();
+        QTest::mouseClick(window, Qt::LeftButton, {}, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+        QTRY_COMPARE(chapters->property("count").toInt(), 46);
+        QVERIFY(contents->property("visible").toBool());
+        QTRY_COMPARE(current()->y() - chapters->property("contentY").toDouble(), clickedAt);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!contents->property("visible").toBool());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
