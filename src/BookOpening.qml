@@ -47,11 +47,19 @@ Item {
     // whose page is the book's own shape. Closing, as it ran when closed.
     property real column: 0
     property real stillColumn: 0
-    // How tall the window's footer is, which runs the window's width: on a
-    // page narrower than the window its ends would be cut at the page's
-    // sides, so the page leaves it out until it grows into the window.
+    // How tall the window's footer and header are, which run the window's
+    // width: on a page narrower than the window their ends would be cut at
+    // the page's sides, so the page leaves them out until it grows into the
+    // window.
     property real footer: 0
+    property real header: 0
+    property real stillFooter: 0
+    property real stillHeader: 0
     readonly property real textWidth: closing ? stillColumn : column
+    // Closing, as it was when the page was left: the book closes behind at
+    // once, and its footer goes with it, but the picture of the page has one.
+    readonly property real footerHeight: closing ? stillFooter : footer
+    readonly property real headerHeight: closing ? stillHeader : header
 
     visible: running
     z: 100
@@ -105,6 +113,8 @@ Item {
         opening.book = book
         opening.place = place
         stillColumn = column
+        stillFooter = footer
+        stillHeader = header
         closing = true
         const grabbing = reader.grabToImage(result => {
             still = result.url
@@ -295,13 +305,22 @@ Item {
                     smooth: true
                     mipmap: true
                 }
+                readonly property real bandsGone: Math.max(0, Math.min(1, (hidden - 8) / 48))
                 Rectangle {
-                    visible: opening.textWidth > 0 && opening.footer > 0
+                    visible: opening.textWidth > 0 && opening.footerHeight > 0
                     width: page.width
-                    height: Math.ceil(opening.footer * page.zoom) + 1
+                    height: Math.ceil(opening.footerHeight * page.zoom) + 1
                     y: Math.round((page.height + opening.height * page.zoom) / 2) - height + 1
                     color: theme.background
-                    opacity: Math.max(0, Math.min(1, (page.hidden - 8) / 48))
+                    opacity: page.bandsGone
+                }
+                Rectangle {
+                    visible: opening.textWidth > 0 && opening.headerHeight > 0
+                    width: page.width
+                    height: Math.ceil(opening.headerHeight * page.zoom) + 1
+                    y: Math.round((page.height - opening.height * page.zoom) / 2) - 1
+                    color: theme.background
+                    opacity: page.bandsGone
                 }
             }
             // The page's edge, over all of it, so nothing on it covers a side.
