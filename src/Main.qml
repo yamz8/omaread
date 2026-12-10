@@ -477,8 +477,11 @@ ApplicationWindow {
     // Forgotten, it can be put back for a few seconds, in case Delete was
     // pressed on the wrong book: its place in it goes with it.
     function forgetNow(book) {
+        // The title is read first: book is a place in backend.library, which
+        // holds another book once this one has gone.
+        const title = book.title
         backend.forgetPath(book.path)
-        say(qsTr("Removed “%1”").arg(book.title), () => backend.unforget())
+        say(qsTr("Removed “%1”").arg(title), () => backend.unforget())
     }
     function shelfBook() { return shelf[Math.max(0, Math.min(shelfView.currentIndex, shelf.length - 1))] }
     // On the bookshelf, a book is taken down and opened, unless pages are

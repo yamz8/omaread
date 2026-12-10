@@ -2325,6 +2325,8 @@ private slots:
         QTest::keyClick(window, Qt::Key_Delete);
         QTRY_COMPARE(backend.library().size(), 1);
         QVERIFY(!dialog->property("visible").toBool());
+        // It names the book that went, not the one now standing in its place.
+        QCOMPARE(window->property("toast").toString(), QString("Removed “Plain”"));
         auto *undo = item(window->contentItem(), "toastUndo");
         QVERIFY(undo);
         QTRY_VERIFY(undo->isVisible());
