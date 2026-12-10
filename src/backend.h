@@ -137,7 +137,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString spineStyle READ spineStyle WRITE setSpineStyle NOTIFY settingsChanged)
     Q_PROPERTY(QStringList spineStyles READ spineStyles CONSTANT)
     Q_PROPERTY(QString libraryFilter READ libraryFilter WRITE setLibraryFilter NOTIFY settingsChanged)
-    Q_PROPERTY(QString libraryType READ libraryType WRITE setLibraryType NOTIFY settingsChanged)
+    Q_PROPERTY(QStringList libraryHidden READ libraryHidden WRITE setLibraryHidden NOTIFY settingsChanged)
     // How a flowing book's text is set, for every book: "serif" or "sans";
     // "compact", "normal" or "relaxed" lines; a "narrow", "medium" or "wide"
     // column; and ragged or justified lines.
@@ -256,10 +256,12 @@ public:
     void setLibraryFilter(const QString &filter) {
         setChoice(&m_libraryFilter, filter, {"all", "reading", "unread", "finished"});
     }
-    // Books are EPUBs; documents are PDFs, Markdown and text.
-    static QStringList libraryTypes() { return {"all", "books", "comics", "documents"}; }
-    QString libraryType() const { return m_libraryType; }
-    void setLibraryType(const QString &type) { setChoice(&m_libraryType, type, libraryTypes()); }
+    // The types kept out of the library's view. Books are EPUBs; documents
+    // are PDFs, Markdown and text. What is hidden is kept, not what is
+    // shown, so a type that comes later is seen.
+    static QStringList libraryTypes() { return {"books", "comics", "documents"}; }
+    QStringList libraryHidden() const { return m_libraryHidden; }
+    void setLibraryHidden(const QStringList &hidden);
     QString typeface() const { return m_typeface; }
     void setTypeface(const QString &typeface);
     QString lineSpacing() const { return m_lineSpacing; }
@@ -592,7 +594,7 @@ private:
     double m_wordsPerMinute = defaultWordsPerMinute;
     QString m_progressShows = "chapter";
     QString m_libraryView = "shelf", m_librarySort = "recent", m_libraryFilter = "all";
-    QString m_libraryType = "all";
+    QStringList m_libraryHidden;
     QString m_spineStyle = "printed";
     // Seconds read on each day, by "2026-11-24".
     QMap<QString, double> m_readingDays;

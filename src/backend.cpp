@@ -148,8 +148,9 @@ void Backend::readState() {
         m_librarySort = value;
     if (const QString value = state.value("libraryFilter").toString(); QStringList{"all", "reading", "unread", "finished"}.contains(value))
         m_libraryFilter = value;
-    if (const QString value = state.value("libraryType").toString(); libraryTypes().contains(value))
-        m_libraryType = value;
+    for (const QString &type : libraryTypes())
+        if (state.value("libraryHidden").toArray().contains(type))
+            m_libraryHidden << type;
     if (state.contains("folders")) {
         m_folders.clear();
         for (const QJsonValue &folder : state.value("folders").toArray())
@@ -241,7 +242,7 @@ void Backend::save() {
                  days.insert(it.key(), std::round(it.value()));
              return days;
          }()}, {"librarySort", m_librarySort}, {"libraryFilter", m_libraryFilter},
-        {"libraryType", m_libraryType}, {"spineStyle", m_spineStyle},
+        {"libraryHidden", QJsonArray::fromStringList(m_libraryHidden)}, {"spineStyle", m_spineStyle},
         {"books", books}};
     QDir().mkpath(QFileInfo(m_stateFile).path());
     // Atomic, so a crash mid-write never loses the whole library.
@@ -673,6 +674,19 @@ void Backend::setChoice(QString *setting, const QString &value, const QStringLis
     if (value == *setting || !choices.contains(value))
         return;
     *setting = value;
+    emit settingsChanged();
+    scheduleSave();
+}
+
+void Backend::setLibraryHidden(const QStringList &hidden) {
+    // Only the types there are, each once, in their own order.
+    QStringList kept;
+    for (const QString &type : libraryTypes())
+        if (hidden.contains(type))
+            kept << type;
+    if (kept == m_libraryHidden)
+        return;
+    m_libraryHidden = kept;
     emit settingsChanged();
     scheduleSave();
 }

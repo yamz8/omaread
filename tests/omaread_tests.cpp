@@ -1525,33 +1525,33 @@ private slots:
         QVERIFY(again.justify());
     }
 
-    void backendRemembersTheLibrarysType() {
+    void backendRemembersTheTypesHidden() {
         QTemporaryDir state;
         FakePicker picker;
         {
             Backend backend(state.path(), &picker);
-            QCOMPARE(backend.libraryType(), QString("all"));
-            backend.setLibraryType("videos");
-            QCOMPARE(backend.libraryType(), QString("all"));
-            backend.setLibraryType("comics");
+            QCOMPARE(backend.libraryHidden(), QStringList());
+            // Only the types there are, each once, in their own order.
+            backend.setLibraryHidden({"videos", "documents", "comics", "comics"});
+            QCOMPARE(backend.libraryHidden(), QStringList({"comics", "documents"}));
             backend.setLibraryFilter("reading");
             backend.save();
         }
         {
             // Kept beside the filter, each its own.
             Backend again(state.path(), &picker);
-            QCOMPARE(again.libraryType(), QString("comics"));
+            QCOMPARE(again.libraryHidden(), QStringList({"comics", "documents"}));
             QCOMPARE(again.libraryFilter(), QString("reading"));
         }
-        // A type the state file shouldn't hold is read as every book.
+        // A type the state file shouldn't hold is passed over.
         QFile file(state.filePath("library.json"));
         QVERIFY(file.open(QIODevice::ReadOnly));
         QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
         file.close();
-        saved.insert("libraryType", "videos");
+        saved.insert("libraryHidden", QJsonArray{"videos", "books"});
         QVERIFY(write(state.filePath("library.json"), QJsonDocument(saved).toJson()));
         Backend later(state.path(), &picker);
-        QCOMPARE(later.libraryType(), QString("all"));
+        QCOMPARE(later.libraryHidden(), QStringList({"books"}));
         QCOMPARE(later.libraryFilter(), QString("reading"));
     }
 
@@ -3234,59 +3234,62 @@ private slots:
         QVERIFY(QTest::qWaitForWindowActive(window));
         QTRY_VERIFY(window->property("settled").toBool());
         auto *bookshelf = item(window->contentItem(), "bookshelf");
-        auto *types = item(window->contentItem(), "shelfTypes");
         auto *tag = item(window->contentItem(), "shelfShowingTag");
+        auto *menu = window->findChild<QObject *>("sortMenu");
+        QVERIFY(menu);
         const auto shown = [&] { return window->property("shelf").toList().size(); };
+        const auto types = [&] { return window->property("shownTypes").toStringList(); };
+        const auto toggle = [&](const QString &type) { QMetaObject::invokeMethod(window, "toggleType", Q_ARG(QVariant, type)); };
+        // The menu's rows: the orders, and a row a type when there is a choice.
+        const auto rows = [&] { return menu->property("count").toInt(); };
         QTRY_COMPARE(bookshelf->property("count").toInt(), 2);
 
         // Documents alone: no types to choose, and T does nothing.
-        QTest::keyClick(window, Qt::Key_Slash);
-        QTRY_VERIFY(item(window->contentItem(), "shelfFindBar")->isVisible());
-        QVERIFY(!types->isVisible());
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!item(window->contentItem(), "shelfFindBar")->isVisible());
+        const int before = rows();
         QTest::keyClick(window, Qt::Key_T);
-        QCOMPARE(backend.libraryType(), QString("all"));
+        QCOMPARE(backend.libraryHidden(), QStringList());
 
-        // A book beside them, and there is a choice, on the bar beside the filters.
+        // A book beside them, and there is a choice, in the order's menu.
         writeChapterEpub(books.filePath("novel.epub"), "<p>Once.</p>", {}, "Novel");
         QTRY_COMPARE(bookshelf->property("count").toInt(), 3);
+        QTRY_COMPARE(rows(), before + 2);
+        // The bar is as it was without them: the order still at its end.
         QTest::keyClick(window, Qt::Key_Slash);
-        QTRY_VERIFY(types->isVisible());
-        // Both fit on the bar, the order still at its end; a window too
-        // narrow for both keeps the filters, and T.
         auto *order = item(window->contentItem(), "shelfOrder");
         auto *bar = item(window->contentItem(), "shelfFindBar");
+        QTRY_VERIFY(bar->isVisible());
+        backend.setLibraryHidden({"documents"});
         for (int width : {1300, 1000, 900, 700}) {
             window->setWidth(width);
             QTRY_COMPARE(int(bar->width()), width);
             QVERIFY2(order->mapToItem(bar, QPointF(order->width(), 0)).x() <= bar->width(), qPrintable(QString::number(width)));
-            QCOMPARE(types->isVisible(), width >= 900);
         }
         window->setWidth(1300);
-        // A click on a type chooses it, as on a filter.
-        QTRY_VERIFY(types->isVisible());
-        QQuickItem *documents = nullptr;
-        for (QQuickItem *chip : types->childItems())
-            if (chip->property("modelData").toMap().value("key").toString() == "documents")
-                documents = chip;
-        QVERIFY(documents);
-        QTest::mouseClick(window, Qt::LeftButton, {}, documents->mapToScene(QPointF(documents->width() / 2, documents->height() / 2)).toPoint());
-        QCOMPARE(backend.libraryType(), QString("documents"));
-        QCOMPARE(shown(), 2);
-        backend.setLibraryType("all");
+        backend.setLibraryHidden({});
         QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!item(window->contentItem(), "shelfFindBar")->isVisible());
+        QTRY_VERIFY(!bar->isVisible());
 
-        // T steps through the types the library holds, and round to all.
+        // A type is hidden and shown again, as the menu's rows do; the last
+        // one shown stays.
+        toggle("documents");
+        QCOMPARE(backend.libraryHidden(), QStringList({"documents"}));
+        QCOMPARE(shown(), 1);
+        toggle("books");
+        QCOMPARE(types(), QStringList({"books"}));
+        QCOMPARE(shown(), 1);
+        toggle("documents");
+        QCOMPARE(backend.libraryHidden(), QStringList());
+        QCOMPARE(shown(), 3);
+
+        // T shows each type the library holds alone, and round to all.
         QTest::keyClick(window, Qt::Key_T);
-        QCOMPARE(backend.libraryType(), QString("books"));
+        QCOMPARE(types(), QStringList({"books"}));
         QCOMPARE(shown(), 1);
         QTRY_COMPARE(bookshelf->property("count").toInt(), 1);
         QTRY_VERIFY(tag->isVisible());
         QCOMPARE(window->property("showingName").toString(), QString("Books"));
         QTest::keyClick(window, Qt::Key_T);
-        QCOMPARE(backend.libraryType(), QString("documents"));
+        QCOMPARE(types(), QStringList({"documents"}));
         QCOMPARE(shown(), 2);
         // With a filter too, both must hold, and the tag names both.
         QTest::keyClick(window, Qt::Key_Tab);
@@ -3296,21 +3299,28 @@ private slots:
         QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
         QCOMPARE(shown(), 2);
         QTest::keyClick(window, Qt::Key_T);
-        QCOMPARE(backend.libraryType(), QString("all"));
+        QCOMPARE(backend.libraryHidden(), QStringList());
         QCOMPARE(shown(), 3);
         QTRY_VERIFY(!tag->isVisible());
 
-        // A type with nothing left in it shows every book, not an empty
-        // shelf with no way out.
-        backend.setLibraryType("comics");
-        QCOMPARE(window->property("shelfType").toString(), QString("all"));
+        // A type the library doesn't hold stays hidden through all of it,
+        // and hides nothing here.
+        backend.setLibraryHidden({"comics"});
         QCOMPARE(shown(), 3);
-        backend.setLibraryType("books");
+        QVERIFY(!window->property("typesHidden").toBool());
+        QTest::keyClick(window, Qt::Key_T);
+        QCOMPARE(backend.libraryHidden(), QStringList({"comics", "documents"}));
+
+        // Every type it holds hidden shows every book, not an empty shelf
+        // with no way out; so does the last of two types going.
+        backend.setLibraryHidden({"books", "documents"});
+        QCOMPARE(shown(), 3);
+        backend.setLibraryHidden({"documents"});
         QCOMPARE(shown(), 1);
         backend.forgetPath(books.filePath("novel.epub"));
-        QCOMPARE(window->property("shelfType").toString(), QString("all"));
         QCOMPARE(shown(), 2);
-        QVERIFY(!tag->isVisible());
+        QVERIFY(!window->property("typesHidden").toBool());
+        QTRY_VERIFY(!tag->isVisible());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
@@ -4091,7 +4101,11 @@ private slots:
         QVERIFY(sortMenu);
         QMetaObject::invokeMethod(sortMenu, "open");
         QTRY_VERIFY(sortMenu->property("opened").toBool());
-        QCOMPARE(sortMenu->property("count").toInt(), 4);
+        // Four orders, and the rule before the types, hidden with one type.
+        QCOMPARE(sortMenu->property("count").toInt(), 5);
+        QQuickItem *rule = nullptr;
+        QMetaObject::invokeMethod(sortMenu, "itemAt", Q_RETURN_ARG(QQuickItem *, rule), Q_ARG(int, 4));
+        QVERIFY(rule && !rule->isVisible());
         QQuickItem *byAuthor = nullptr;
         QMetaObject::invokeMethod(sortMenu, "itemAt", Q_RETURN_ARG(QQuickItem *, byAuthor), Q_ARG(int, 2));
         QVERIFY(byAuthor);
