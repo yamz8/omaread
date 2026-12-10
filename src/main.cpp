@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QFileInfo>
 #include <QKeySequence>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -74,6 +75,13 @@ int main(int argc, char *argv[]) {
     QStringList arguments = app.arguments().mid(1);
     if (first == "open")
         arguments.removeFirst();
+    // A word that is neither a command nor a file is a slip of the hand: say
+    // so where it was typed, and don't open a window on nothing.
+    if (first != "open" && !first.isEmpty() && !first.startsWith('-') && !first.contains("://")
+        && !QFileInfo::exists(first)) {
+        fprintf(stderr, "omaread: %s is not a command or a file here. Try omaread --help.\n", qPrintable(first));
+        return 2;
+    }
 
     // Matches the window to omaread.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers

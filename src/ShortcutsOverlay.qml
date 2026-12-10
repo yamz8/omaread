@@ -111,6 +111,9 @@ Popup {
                     required property int index
                     Layout.row: index
                     Layout.column: 1
+                    // On a narrow window a long line turns over instead of running off the card.
+                    Layout.maximumWidth: Math.max(160, win.width - 300)
+                    wrapMode: Text.WordWrap
                     text: modelData.action
                 }
             }

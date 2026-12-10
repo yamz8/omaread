@@ -263,7 +263,7 @@ int skill(const QStringList &arguments) {
         QFile::remove(link);
     else if (existing.exists())
         return fail(link + " exists and is not a link; leaving it alone.");
-    if (!home.mkpath(".claude/skills") || !QFile::link("../../.agents/skills/omaread", link))
+    if (!home.mkpath(".claude/skills") || !QFile::link(home.absoluteFilePath(".agents/skills/omaread"), link))
         return fail("Could not link " + link);
     result.insert("linked", link);
     if (!command.isJson())
