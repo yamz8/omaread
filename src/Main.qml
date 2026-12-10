@@ -788,7 +788,7 @@ ApplicationWindow {
     }
     function resize(by) {
         if (backend.paged)
-            zoom = by === 0 ? 1 : Math.max(0.5, Math.min(4, zoom * (by > 0 ? 1.2 : 1 / 1.2)))
+            zoom = by === 0 ? 1 : Math.max(0.5, Math.min(6, zoom * (by > 0 ? 1.2 : 1 / 1.2)))
         else
             backend.textScale = by === 0 ? 1.5 : Math.round((backend.textScale + 0.1 * by) * 10) / 10
     }

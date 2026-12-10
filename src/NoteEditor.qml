@@ -25,6 +25,8 @@ Popup {
     anchors.centerIn: Overlay.overlay
     width: Math.min(560, win.width - 64)
     modal: true
+    // A click beside it doesn't close it: a note half written would go with it.
+    closePolicy: Popup.CloseOnEscape
     Overlay.modal: win.dimmer
     focus: true
     padding: 20
