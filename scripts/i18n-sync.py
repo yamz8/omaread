@@ -207,7 +207,7 @@ Existing {name} translations, for consistent terms (do not return these):
 {json.dumps(reference, ensure_ascii=False)}
 </reference>
 """ if reference else ""
-    prompt = f"""Translate these strings of a desktop PDF signing app's interface from English into {name} ({code}).{note}
+    prompt = f"""Translate these strings of a desktop book reader app's interface from English into {name} ({code}).{note}
 Return ONLY a JSON object mapping each input key to its translation, with exactly the same keys.
 {BRIEF}
 {plural}{terms}<input>

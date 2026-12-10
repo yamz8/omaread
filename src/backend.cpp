@@ -76,6 +76,9 @@ Backend::Backend(const QString &stateDirectory, FilePicker *picker, QObject *par
     m_scanTimer.setSingleShot(true);
     m_scanTimer.setInterval(400);
     connect(&m_scanTimer, &QTimer::timeout, this, &Backend::scanFolders);
+    m_filledTimer.setSingleShot(true);
+    m_filledTimer.setInterval(200);
+    connect(&m_filledTimer, &QTimer::timeout, this, &Backend::libraryChanged);
     m_coverRetry.setSingleShot(true);
     m_coverRetry.setInterval(3000);
     connect(&m_coverRetry, &QTimer::timeout, this, &Backend::fillCovers);
@@ -109,7 +112,15 @@ void Backend::readState() {
     QFile file(m_stateFile);
     if (!file.open(QIODevice::ReadOnly))
         return;
-    const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
+    const QByteArray written = file.readAll();
+    QJsonParseError parsed;
+    const QJsonDocument document = QJsonDocument::fromJson(written, &parsed);
+    // A library that can't be read, cut short by a full disk or edited by
+    // hand, is set aside before the next save writes over it: the highlights
+    // and notes in it are still there for whoever can mend it.
+    if (!written.trimmed().isEmpty() && (parsed.error != QJsonParseError::NoError || !document.isObject()))
+        QFile::copy(m_stateFile, m_stateFile + ".broken-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"));
+    const QJsonObject state = document.object();
     m_textScale = std::clamp(state.value("textScale").toDouble(defaultTextScale), 0.8, 4.0);
     m_tintPages = state.value("tintPages").toBool();
     m_spread = state.value("spread").toBool();
@@ -262,6 +273,16 @@ void Backend::libraryEdited() {
     emit libraryChanged();
 }
 
+// A change from reading the library's books in, one at a time in the
+// background: said a few times a second rather than once a book, since each
+// time the window lists every book again, and with a thousand books to read
+// that would be all it did.
+void Backend::libraryFilled() {
+    m_listedValid = false;
+    if (!m_filledTimer.isActive())
+        m_filledTimer.start();
+}
+
 QVariantList Backend::library() const {
     if (m_listedValid)
         return m_listed;
@@ -334,6 +355,7 @@ QString Backend::error() const {
     case Problem::Unsupported:
         return tr("Omaread can't read %1. It opens PDF, EPUB, comic archives, Markdown and text files.").arg(name);
     case Problem::Empty: return tr("%1 has nothing in it to read.").arg(name);
+    case Problem::Protected: return tr("%1 is copy-protected, so Omaread can't open it.").arg(name);
     case Problem::Picker: return m_problemDetail;
     case Problem::Unsaved:
         return tr("Your places, highlights and notes couldn't be saved in %1.").arg(QFileInfo(m_problemDetail).path());
@@ -801,6 +823,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         case Book::Error::Missing: setProblem(Problem::Missing, path); break;
         case Book::Error::Unsupported: setProblem(Problem::Unsupported, path); break;
         case Book::Error::Empty: setProblem(Problem::Empty, path); break;
+        case Book::Error::Protected: setProblem(Problem::Protected, path); break;
         default: setProblem(Problem::Unreadable, path); break;
         }
         return;
@@ -852,10 +875,12 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     m_library.first().edge = edge;
     m_library.first().edgeSpread = edgeSpread;
     // Enough to find any recent book again without the list becoming an
-    // archive; books in a watched folder stay whatever their age.
+    // archive; books in a watched folder stay whatever their age, and so
+    // does one with highlights or bookmarks, which would go with it.
     int opened = 0;
     for (qsizetype i = 0; i < m_library.size(); ++i)
-        if (m_library[i].opened > 0 && ++opened > maxOpened && m_library[i].added == 0)
+        if (m_library[i].opened > 0 && ++opened > maxOpened && m_library[i].added == 0
+            && m_library[i].highlights.isEmpty() && m_library[i].bookmarks.isEmpty())
             m_library.removeAt(i--);
     saveCover(m_book);
     // Ready for a search before one is asked for; and, from the same text,
@@ -1078,7 +1103,7 @@ void Backend::fillCovers() {
                 entry.sections = found.sections;
                 scheduleSave();
             }
-        libraryEdited();
+        libraryFilled();
         fillCovers();
     });
     watcher->setFuture(QtConcurrent::run([path, file, directory] {
@@ -1196,7 +1221,7 @@ void Backend::fillTones() {
                 }
         if (changed) {
             scheduleSave();
-            libraryEdited();
+            libraryFilled();
         }
         fillTones();
     });
@@ -1236,7 +1261,7 @@ void Backend::fillLengths() {
                     entry.length = length;
                     entry.lengthOf = stamp;
                     scheduleSave();
-                    libraryEdited();
+                    libraryFilled();
                 }
         fillLengths();
     });
@@ -1272,7 +1297,7 @@ void Backend::fillSeries() {
                     entry.seriesOf = stamp;
                 }
         scheduleSave();
-        libraryEdited();
+        libraryFilled();
     });
     watcher->setFuture(QtConcurrent::run([wanted] {
         Found found;
@@ -1766,10 +1791,10 @@ bool Backend::canLookUp() const {
 void Backend::lookUp(const QString &asked) {
     const QString word = asked.simplified().left(80);
     QString program = QStandardPaths::findExecutable("sdcv");
-    QStringList arguments{"--non-interactive", "--utf8-output", "--utf8-input", word};
+    QStringList arguments{"--non-interactive", "--utf8-output", "--utf8-input", "--", word};
     if (program.isEmpty()) {
         program = QStandardPaths::findExecutable("dict");
-        arguments = {word};
+        arguments = {"--", word};
     }
     if (word.isEmpty() || program.isEmpty()) {
         emit lookedUp(word, {});
@@ -1785,6 +1810,13 @@ void Backend::lookUp(const QString &asked) {
             || text.startsWith("No definitions"))
             text.clear();
         emit lookedUp(word, text.left(4000));
+    });
+    // One that can't be started has nothing to say, and says so.
+    connect(process, &QProcess::errorOccurred, this, [this, process, word](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        process->deleteLater();
+        emit lookedUp(word, {});
     });
     process->start(program, arguments);
 }

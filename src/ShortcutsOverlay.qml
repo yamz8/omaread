@@ -5,6 +5,8 @@ import QtQuick.Layouts
 
 Popup {
     id: help
+    // The page has the keys again, not whatever had them before.
+    onClosed: if (backend.open) win.giveKeysBack()
     objectName: "help"
     // There and gone at once, as in Plain and Folio.
     enter: Transition {}
@@ -46,6 +48,7 @@ Popup {
         { title: qsTr("Library"), keys: [
             { keys: "O", action: qsTr("Open a book or document") },
             { keys: "Enter  Delete", action: qsTr("Open or forget a book in the library") },
+            { keys: "Ctrl+Z", action: qsTr("Put back the book just forgotten") },
             { keys: "S  Tab  /  V", action: qsTr("Library: the order, which books, search, and covers, a list or a shelf") },
             { keys: "L", action: qsTr("Shelf: how the spines look") },
             { keys: "M", action: qsTr("Library: mark a book finished, or not") },
@@ -149,8 +152,25 @@ Popup {
     }
 
     Flickable {
+        id: helpList
         anchors.fill: parent
         anchors.topMargin: helpHeader.height + 12
+        // On a window too short for the whole list, the keys go through it.
+        focus: true
+        function scrollBy(distance) { contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), contentY + distance)) }
+        Keys.onDownPressed: scrollBy(48)
+        Keys.onUpPressed: scrollBy(-48)
+        Keys.onSpacePressed: event => scrollBy(event.modifiers & Qt.ShiftModifier ? -height * 0.9 : height * 0.9)
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_PageDown) scrollBy(height * 0.9)
+            else if (event.key === Qt.Key_PageUp) scrollBy(-height * 0.9)
+            else if (event.key === Qt.Key_Home) scrollBy(-contentHeight)
+            else if (event.key === Qt.Key_End) scrollBy(contentHeight)
+            else if (event.key === Qt.Key_J) scrollBy(48)
+            else if (event.key === Qt.Key_K) scrollBy(-48)
+            else return
+            event.accepted = true
+        }
         contentWidth: helpGrid.implicitWidth
         contentHeight: helpGrid.implicitHeight
         clip: true

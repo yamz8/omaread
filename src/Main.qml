@@ -605,6 +605,12 @@ ApplicationWindow {
         else if (backend.followLink(link))
             hintBack()
         else
+            openOutside(link)
+    }
+    // Only the web and mail leave the book: a book can name any address, and
+    // one on this computer or a script is none of its business.
+    function openOutside(link) {
+        if (/^(https?|mailto):/i.test(String(link)))
             Qt.openUrlExternally(link)
     }
     // Back and forward through the places jumps left. A jump says once or
@@ -810,7 +816,11 @@ ApplicationWindow {
         const max = view.contentHeight - view.height
         if (max <= 0)
             return { from: 0, to: 1.0001 }
-        return { from: view.contentY / max, to: Math.min(1.0001, (view.contentY + view.height * 0.9) / max) }
+        // To where the next page begins, not most of a window further: a
+        // page is shorter than the window, and would take the next one's bookmark for its own.
+        const at = pageIndexAt(view.contentY)
+        const next = at + 1 < pageTops.length ? pageTops[at + 1] / max : 1.0001
+        return { from: view.contentY / max, to: Math.min(1.0001, next) }
     }
     readonly property bool bookmarkHere: {
         void view.contentY
@@ -1013,15 +1023,22 @@ ApplicationWindow {
         findField.selectAll()
         findField.forceActiveFocus()
     }
+    // Escape puts the bar away and gives the keys back to the page; the
+    // matches stay, for N and Shift+N to go through, until Escape again.
     function stopFinding() {
         finding = false
-        backend.clearSearch()
         prose.deselect()
         view.forceActiveFocus()
+    }
+    function forgetMatches() {
+        backend.clearSearch()
+        prose.deselect()
     }
     function leave() {
         if (opening.running && !opening.closing)
             opening.wantsBack = true
+        else if (note.visible && note.peek)
+            note.close()
         else if (chosenLink)
             letLinkGo()
         else if (panelView)
@@ -1030,6 +1047,8 @@ ApplicationWindow {
             backend.dismissError()
         else if (finding)
             stopFinding()
+        else if (backend.open && backend.query !== "")
+            forgetMatches()
         else if (!backend.open && (searchOpen || shelfSearch.text !== ""))
             closeShelfFind()
         else if (win.visibility === Window.FullScreen)
@@ -1132,7 +1151,7 @@ ApplicationWindow {
     Shortcut { sequences: ["K"]; enabled: win.reading; onActivated: win.scroll(-60) }
     Shortcut { sequences: ["Down"]; enabled: win.reading && !win.listKeys; onActivated: win.scroll(60) }
     Shortcut { sequences: ["Up"]; enabled: win.reading && !win.listKeys; onActivated: win.scroll(-60) }
-    Shortcut { sequence: "]"; enabled: win.reading; onActivated: win.jump(backend.section + win.step, 0) }
+    Shortcut { sequence: "]"; enabled: win.reading && backend.section + win.step < backend.sectionCount; onActivated: win.jump(backend.section + win.step, 0) }
     Shortcut { sequence: "["; enabled: win.reading; onActivated: win.jump(Math.max(0, backend.section - win.step), 0) }
     Shortcut { sequence: "Home"; enabled: win.reading && !win.listKeys; onActivated: { win.markJump(); win.jump(0, 0) } }
     Shortcut { sequence: "End"; enabled: win.reading && !win.listKeys; onActivated: { win.markJump(); win.jump(backend.sectionCount - 1, 0) } }
@@ -1776,7 +1795,8 @@ ApplicationWindow {
                         FindField {
                             id: shelfSearch
                             objectName: "shelfSearch"
-                            Layout.preferredWidth: 300
+                            // Less of it on a narrow window, so the filters and order still fit.
+                            Layout.preferredWidth: win.width < 760 ? 140 : 300
                             Layout.minimumWidth: 140
                             placeholder: qsTr("Search titles and authors")
                             Keys.onEscapePressed: win.closeShelfFind()
@@ -2046,11 +2066,19 @@ ApplicationWindow {
                             WheelHandler {
                                 acceptedModifiers: Qt.ControlModifier
                                 target: null
+                                // A step of text size for each notch's worth: a touchpad
+                                // and a finer wheel send a notch in many small parts.
+                                property real turned: 0
                                 onWheel: event => {
-                                    if (backend.paged)
+                                    if (backend.paged) {
                                         win.zoomAt(Math.pow(1.0015, event.angleDelta.y), point.position.x, point.position.y)
-                                    else if (event.angleDelta.y !== 0)
-                                        win.resize(event.angleDelta.y > 0 ? 1 : -1)
+                                        return
+                                    }
+                                    turned += event.angleDelta.y
+                                    while (Math.abs(turned) >= 120) {
+                                        win.resize(turned > 0 ? 1 : -1)
+                                        turned -= turned > 0 ? 120 : -120
+                                    }
                                 }
                             }
                             // The wheel and the touchpad turn a flowing book's pages: a
@@ -2060,12 +2088,19 @@ ApplicationWindow {
                                 enabled: !backend.paged
                                 target: null
                                 property real gathered: 0
+                                property real notched: 0
                                 property double rested: 0
                                 onWheel: event => {
-                                    // A mouse wheel's notch turns a page.
+                                    // A mouse wheel's notch turns a page, whole or
+                                    // sent in parts as a finer wheel sends it.
                                     if (event.pixelDelta.y === 0) {
-                                        if (event.angleDelta.y !== 0)
-                                            event.angleDelta.y < 0 ? win.forward() : win.backward()
+                                        if (notched * event.angleDelta.y < 0)
+                                            notched = 0
+                                        notched += event.angleDelta.y
+                                        if (Math.abs(notched) >= 120) {
+                                            notched < 0 ? win.forward() : win.backward()
+                                            notched = 0
+                                        }
                                         return
                                     }
                                     // A touchpad's swipe turns one, however long it glides on.
@@ -2140,7 +2175,7 @@ ApplicationWindow {
                                             const h = backend.highlights[index]
                                             win.showPageSelectionBar(pageSheet, Qt.rect(h.x, h.y, h.width, h.height), index)
                                         }
-                                        onFollow: (target, url) => { if (target >= 0) { win.markJump(); win.jump(target, 0) } else Qt.openUrlExternally(url) }
+                                        onFollow: (target, url) => { if (target >= 0) { win.markJump(); win.jump(target, 0) } else win.openOutside(url) }
                                         onSelectionStarted: {
                                             prose.deselect()
                                             for (let i = 0; i < sheets.count; ++i)
@@ -2552,6 +2587,9 @@ ApplicationWindow {
                         FindField {
                             id: findField
                             objectName: "findField"
+                            // Put away, it can't be handed the keyboard by a
+                            // dialog closing, to swallow the keys unseen.
+                            enabled: win.finding
                             Layout.fillWidth: true
                             Layout.maximumWidth: 480
                             placeholder: qsTr("Find in the book")
@@ -3010,7 +3048,10 @@ ApplicationWindow {
         modal: false
         dim: false
         focus: !peek
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        // Peeked at, it closes when the pointer leaves, and by Escape through
+        // the window: a popup that closes itself on Escape keeps every key
+        // from the window's shortcuts, and Space would not turn the page.
+        closePolicy: peek ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 12
         background: Item {
             // On the theme's panel color, as every panel is.

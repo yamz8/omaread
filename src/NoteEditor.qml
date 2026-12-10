@@ -6,6 +6,8 @@ import QtQuick.Layouts
 // A note on a highlight: Ctrl+Enter keeps it, Escape leaves it as it was.
 Popup {
     id: noteEditor
+    // The page has the keys again, not whatever had them before.
+    onClosed: if (backend.open) win.giveKeysBack()
     objectName: "noteEditor"
     // There and gone at once, as in Plain and Folio.
     enter: Transition {}

@@ -10,6 +10,8 @@ import QtQuick.Layouts
 // it moves by sections.
 Popup {
     id: skim
+    // The page has the keys again, not whatever had them before.
+    onClosed: if (backend.open) win.giveKeysBack()
     objectName: "skim"
     // There and gone at once, as in Plain and Folio.
     enter: Transition {}

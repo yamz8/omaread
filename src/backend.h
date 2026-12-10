@@ -423,7 +423,7 @@ signals:
     void settingsChanged();
 
 private:
-    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Picker, Unsaved };
+    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Protected, Picker, Unsaved };
     struct Entry {
         QString path, title, author, kind;
         int section = 0, sections = 0;
@@ -527,6 +527,7 @@ private:
     // file has changed, and checked back on while it does.
     QHash<QString, QString> m_coverTried;
     QTimer m_coverRetry;
+    QTimer m_filledTimer;
     bool m_coverBusy = false;
     QString coverFile(const QString &path) const;
     void fillCovers();
@@ -544,6 +545,7 @@ private:
     double coverAspect(const QString &file) const;
     QVariantList listLibrary() const;
     void libraryEdited();
+    void libraryFilled();
     void fillTones();
     // Each EPUB's series, read in the background from its package alone.
     bool m_seriesBusy = false;

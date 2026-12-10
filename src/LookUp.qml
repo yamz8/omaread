@@ -7,6 +7,8 @@ import QtQuick.Layouts
 // and offers to look online, which happens only when chosen.
 Popup {
     id: lookup
+    // The page has the keys again, not whatever had them before.
+    onClosed: if (backend.open) win.giveKeysBack()
     objectName: "lookup"
     // There and gone at once, as in Plain and Folio.
     enter: Transition {}

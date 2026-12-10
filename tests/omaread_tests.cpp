@@ -12,6 +12,7 @@
 #include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QtTest>
@@ -324,6 +325,41 @@ QString writeNotedEpub(const QString &folder) {
         ? path : QString();
 }
 
+// A one-chapter EPUB with the body, stylesheet and title given, and any other
+// files put in beside them.
+QString writeChapterEpub(const QString &path, const QByteArray &body, const QByteArray &css = {},
+                         const QByteArray &title = "Fixture", const QList<QPair<QString, QByteArray>> &more = {},
+                         const QByteArray &manifest = {}) {
+    const QByteArray chapter = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>One</title>"
+        "<link rel=\"stylesheet\" href=\"style.css\"/></head><body>" + body + "</body></html>";
+    const QByteArray opf = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
+        "<dc:title>" + title + "</dc:title></metadata><manifest>"
+        "<item id=\"one\" href=\"one.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        "<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>" + manifest + "</manifest>"
+        "<spine><itemref idref=\"one\"/></spine></package>";
+    const QByteArray container = "<?xml version=\"1.0\"?><container version=\"1.0\" "
+        "xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles>"
+        "<rootfile full-path=\"content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
+    QList<QPair<QString, QByteArray>> files{{"mimetype", "application/epub+zip"}, {"META-INF/container.xml", container},
+                                            {"content.opf", opf}, {"one.xhtml", chapter}, {"style.css", css}};
+    return writeZip(path, files + more) ? path : QString();
+}
+
+// A drawing that takes minutes to draw: ten levels, each using the one below ten times.
+QByteArray slowDrawing() {
+    QByteArray svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" "
+                     "width=\"300\" height=\"200\"><defs><g id=\"a0\"><rect width=\"1\" height=\"1\"/></g>";
+    for (int level = 1; level <= 10; ++level) {
+        svg += "<g id=\"a" + QByteArray::number(level) + "\">";
+        for (int i = 0; i < 10; ++i)
+            svg += "<use xlink:href=\"#a" + QByteArray::number(level - 1) + "\"/>";
+        svg += "</g>";
+    }
+    return svg + "</defs><use xlink:href=\"#a10\"/></svg>";
+}
+
 // A comic page laid out in panels: a wide one on top, two side by side below,
 // on white with gutters between, as a comic page is drawn.
 QImage panelPage() {
@@ -437,6 +473,110 @@ private slots:
     }
 
     void initTestCase(){ QQuickStyle::setStyle("Material"); }
+
+    void epubReadsEveryNamedEntity() {
+        // HTML's names for letters aren't XML's, and older books are full of them.
+        QTemporaryDir dir;
+        Book::Error error;
+        const auto book = Book::load(writeChapterEpub(dir.filePath("entities.epub"),
+            "<p>El ni&ntilde;o Garc&iacute;a pag&oacute; &pound;5; caf&eacute; na&iuml;ve &frac12; &deg;C &times; &Eacute;mile &bogus; &amp; so.</p>",
+            {}, "Garc&iacute;a M&aacute;rquez"), 1, &error);
+        QVERIFY(book);
+        QCOMPARE(book->title, QString("García Márquez"));
+        QCOMPARE(book->plainText(0).simplified(), QString("El niño García pagó £5; café naïve ½ °C × Émile &bogus; & so."));
+    }
+
+    void epubSurvivesStylesAndNestingMadeToBreakIt() {
+        QTemporaryDir dir;
+        Book::Error error;
+        QElapsedTimer timer;
+        timer.start();
+        // A selector of nothing but a combinator, alone and in a list.
+        auto book = Book::load(writeChapterEpub(dir.filePath("combinator.epub"), "<p>Still here.</p>",
+                                                "> { margin: 0 } p, ~ { margin: 0 }"), 1, &error);
+        QVERIFY(book);
+        QVERIFY(book->plainText(0).contains("Still here."));
+        // Ten thousand tags inside one another.
+        book = Book::load(writeChapterEpub(dir.filePath("nested.epub"),
+                                           "<p>" + QByteArray("<i>").repeated(10000) + "Deep down." + QByteArray("</i>").repeated(10000) + "</p>"),
+                          1, &error);
+        QVERIFY(book);
+        QVERIFY(book->plainText(0).contains("Deep down."));
+        // A long chain of descendants that matches nothing, against deep nesting.
+        book = Book::load(writeChapterEpub(dir.filePath("chain.epub"),
+                                           QByteArray("<div>").repeated(45) + "<span>Inside.</span>" + QByteArray("</div>").repeated(45),
+                                           "q " + QByteArray("div ").repeated(22) + "span { margin: 0 }"), 1, &error);
+        QVERIFY(book);
+        QVERIFY(book->plainText(0).contains("Inside."));
+        // Rules nested in @supports and :not() past any use.
+        book = Book::load(writeChapterEpub(dir.filePath("supports.epub"), "<p>Styled.</p>",
+                                           QByteArray("@supports (x:y) {").repeated(4000) + "p{margin:0}" + QByteArray("}").repeated(4000)
+                                               + " p" + QByteArray(":not(").repeated(4000) + "b" + QByteArray(")").repeated(4000) + "{margin:0}"),
+                          1, &error);
+        QVERIFY(book);
+        // A <script> never closed, in a chapter that isn't well-formed.
+        book = Book::load(writeChapterEpub(dir.filePath("script.epub"),
+                                           "<p>Before.<br><script>alert(1)</script> After." + QByteArray("<script ").repeated(100000)),
+                          1, &error);
+        QVERIFY(book);
+        QVERIFY(book->plainText(0).contains("Before."));
+        QVERIFY(!book->plainText(0).contains("alert"));
+        QVERIFY2(timer.elapsed() < 20000, "these books should open at once");
+    }
+
+    void drawingsAreMeasuredWithoutBeingDrawn() {
+        QTemporaryDir dir;
+        Book::Error error;
+        QElapsedTimer timer;
+        timer.start();
+        // In a book, whatever the manifest calls it.
+        const auto book = Book::load(writeChapterEpub(dir.filePath("drawing.epub"), "<p>Seen.</p><img src=\"slow.png\" alt=\"\"/>", {},
+                                                      "Fixture", {{"slow.png", slowDrawing()}},
+                                                      "<item id=\"slow\" href=\"slow.png\" media-type=\"image/png\"/>"), 1, &error);
+        QVERIFY(book);
+        // In a comic it is no page, beside the picture that is one.
+        const QString comic = dir.filePath("drawing.cbz");
+        QVERIFY(writeZip(comic, {{"page1.png", png(30, 20)}, {"page2.png", slowDrawing()}}));
+        const auto pages = Book::load(comic, 2, &error);
+        QVERIFY(pages);
+        QCOMPARE(pages->sectionCount(), 1);
+        QVERIFY2(timer.elapsed() < 10000, "a drawing should be measured, not drawn");
+    }
+
+    void epubSaysWhenItIsCopyProtected() {
+        QTemporaryDir dir;
+        Book::Error error = Book::Error::None;
+        const QByteArray enciphered = "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\">"
+            "<enc:EncryptedData><enc:CipherData><enc:CipherReference URI=\"%1\"/></enc:CipherData></enc:EncryptedData></encryption>";
+        QVERIFY(!Book::load(writeChapterEpub(dir.filePath("sold.epub"), "<p>x</p>", {}, "Sold",
+                                             {{"META-INF/encryption.xml", QByteArray(enciphered).replace("%1", "one.xhtml")}}), 1, &error));
+        QCOMPARE(error, Book::Error::Protected);
+        // Scrambled fonts alone leave a book readable.
+        QVERIFY(Book::load(writeChapterEpub(dir.filePath("fonts.epub"), "<p>x</p>", {}, "Fonts",
+                                            {{"META-INF/encryption.xml", QByteArray(enciphered).replace("%1", "fonts/serif.otf")}}), 1, &error));
+    }
+
+    void textWithoutBlankLinesIsStillCutIntoSections() {
+        QTemporaryDir dir;
+        Book::Error error = Book::Error::None;
+        // One line to a paragraph, as many plain-text novels come.
+        QByteArray lines;
+        for (int i = 0; i < 3000; ++i)
+            lines += "Line " + QByteArray::number(i) + " of a story told a line at a time.\n";
+        auto book = Book::load(writeText(dir.filePath("lines.txt"), lines), 1, &error);
+        QVERIFY(book);
+        QVERIFY(book->sectionCount() > 3);
+        QVERIFY(book->plainText(0).startsWith("Line 0 of"));
+        // Old Mac line endings, and "blank" lines holding a space.
+        book = Book::load(writeText(dir.filePath("spaced.txt"), QByteArray("A paragraph of a fair length, to fill a section in time.\r \r").repeated(2000)), 1, &error);
+        QVERIFY(book);
+        QVERIFY(book->sectionCount() > 3);
+        // Nothing at all is nothing to read.
+        QVERIFY(!Book::load(writeText(dir.filePath("empty.txt"), " \n"), 1, &error));
+        QCOMPARE(error, Book::Error::Empty);
+        QVERIFY(!Book::load(writeText(dir.filePath("empty.md"), ""), 1, &error));
+        QCOMPARE(error, Book::Error::Empty);
+    }
 
     void epubReadsChaptersAndContents() {
         QTemporaryDir dir;
@@ -2339,6 +2479,25 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
+    void aLibraryThatCantBeReadIsSetAsideNotWrittenOver() {
+        QTemporaryDir dir, files;
+        FakePicker picker;
+        QVERIFY(QDir().mkpath(dir.filePath("state")));
+        // Cut short, as by a full disk, with a note in it worth keeping.
+        const QByteArray cut = "{\"books\": [{\"path\": \"/gone.epub\", \"highlights\": [{\"note\": \"precious\"";
+        writeText(dir.filePath("state/library.json"), cut);
+        {
+            Backend backend(dir.filePath("state"), &picker);
+            backend.openFile(writeText(files.filePath("plain.md"), "## One\nSomething to read.\n"));
+            QTRY_VERIFY(backend.isOpen());
+        }
+        const QStringList kept = QDir(dir.filePath("state")).entryList({"library.json.broken-*"});
+        QCOMPARE(kept.size(), 1);
+        QFile copy(dir.filePath("state/" + kept.first()));
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), cut);
+    }
+
     void savingSaysWhenTheLibraryCantBeKept() {
         QTemporaryDir dir, files;
         FakePicker picker;
@@ -2697,6 +2856,11 @@ private slots:
         QTRY_VERIFY(note->property("visible").toBool());
         QVERIFY(note->property("peek").toBool());
         QVERIFY(!window->property("busy").toBool());
+        // The keys still reach the page: P changes what the footer shows.
+        const QString shows = backend.progressShows();
+        QTest::keyClick(window, Qt::Key_P);
+        QTRY_VERIFY(backend.progressShows() != shows);
+        backend.setProgressShows(shows);
         QTest::mouseMove(window, onNumber + QPoint(0, 200));
         QTRY_VERIFY(!note->property("visible").toBool());
         // Moving to the card as a hand does, over the note's text to its
@@ -2857,9 +3021,10 @@ private slots:
                     QMetaObject::invokeMethod(window, "sharesTitle", Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, book));
             return result.toBool();
         };
-        QVERIFY(!shares("one.md"));
-        QVERIFY(shares("two.md"));
+        // Once their titles have been read from the files, a moment after they're listed.
+        QTRY_VERIFY(shares("two.md"));
         QVERIFY(shares("three.md"));
+        QVERIFY(!shares("one.md"));
 
         // Opened from the shelf and closed, the book goes back to it, chosen.
         QTest::keyClick(window, Qt::Key_End);
@@ -3409,9 +3574,24 @@ private slots:
         QTRY_COMPARE(backend.hitCount(), 1);
         QCOMPARE(backend.section(), 2);
         QTRY_COMPARE(prose->property("selectedText").toString(), QString("Shorter"));
+        // Escape puts the bar away and keeps the match, for N to come back
+        // to; Escape again forgets it, and the book stays open.
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(!findField->hasActiveFocus());
-        QCOMPARE(backend.hitCount(), 0);
+        QCOMPARE(backend.hitCount(), 1);
+        QTRY_COMPARE(prose->property("selectedText").toString(), QString());
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_COMPARE(prose->property("selectedText").toString(), QString("Shorter"));
+        QCOMPARE(findField->property("text").toString(), QString("shorter"));
+        // Settings opened and closed leave the keys with the page, not the hidden field.
+        QTest::keyClick(window, Qt::Key_S);
+        QTRY_VERIFY(window->property("busy").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(window->property("reading").toBool());
+        QVERIFY(!findField->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(backend.hitCount(), 0);
+        QVERIFY(backend.isOpen());
         prose->setProperty("cursorPosition", 0);
         QMetaObject::invokeMethod(prose, "select", Q_ARG(int, 0), Q_ARG(int, 5));
         QTest::keySequence(window, QKeySequence::Copy);

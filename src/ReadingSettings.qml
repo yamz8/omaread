@@ -8,6 +8,8 @@ import QtQuick.Layouts
 // a setting, Left and Right change it, and S or Escape close it.
 Popup {
     id: settings
+    // The page has the keys again, not whatever had them before.
+    onClosed: if (backend.open) win.giveKeysBack()
     objectName: "settings"
     // There and gone at once, as in Plain and Folio.
     enter: Transition {}
