@@ -3409,8 +3409,8 @@ private slots:
     void windowFollowsATouchpad() {
         // A touchpad's two-finger swipe, as Qt on Wayland sends it: a begin,
         // many small steps (a few pixels each with Omarchy's scroll factor),
-        // and an end when the fingers lift. Every view moves on with it to the
-        // next whole row, rather than springing back to the one it left.
+        // and an end when the fingers lift. Every view moves a whole row for
+        // an ordinary swipe, and for a mouse's notch, never freely.
         QTemporaryDir dir, books;
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
@@ -3448,19 +3448,34 @@ private slots:
             const auto top = [&] { return view->property("contentY").toDouble() - view->property("originY").toDouble(); };
             const auto still = [&] { return !view->property("moving").toBool() && !view->property("flicking").toBool(); };
             QTRY_VERIFY(still());
+            // A row's height, read when wanted: the view lays out again as it's shown.
+            const auto row = [&] {
+                return kind == "grid" ? view->property("cellHeight").toDouble()
+                     : kind == "list" ? view->property("rowStep").toDouble()
+                                      : view->property("rowHeight").toDouble();
+            };
+            QTest::qWait(200);
             const double start = top();
-            // A short swipe down, well under half a row: on to the next.
+            const auto rowsDown = [&] { return (top() - start) / row(); };
             const QPointF at = view->mapToScene(QPointF(view->width() / 2, view->height() / 2));
-            swipe(window, at, 20, -3);
-            QTRY_VERIFY2(still(), qPrintable(kind));
+            // An ordinary swipe down, a hundred pixels or so: one row.
+            swipe(window, at, 30, -3);
+            QTRY_COMPARE_WITH_TIMEOUT(rowsDown(), 1.0, 2000);
             QTest::qWait(400);
-            const double down = top();
-            QVERIFY2(down > start + 1, qPrintable(QString("%1: %2 -> %3").arg(kind).arg(start).arg(down)));
-            // And back up the same way.
-            swipe(window, at, 20, 3);
-            QTRY_VERIFY2(still(), qPrintable(kind));
+            QCOMPARE(rowsDown(), 1.0);
+            // A mouse's notch, which on Wayland comes from a "touchpad" too: a row.
+            sendScroll(window, at, 15, 120, Qt::NoScrollPhase);
+            QTRY_COMPARE_WITH_TIMEOUT(rowsDown(), 0.0, 2000);
+            // A long swipe: more than one.
+            swipe(window, at, 110, -3);
             QTest::qWait(400);
-            QVERIFY2(top() < down - 1, qPrintable(QString("%1: %2 -> %3").arg(kind).arg(down).arg(top())));
+            const double far = rowsDown();
+            QVERIFY2(far >= 2.0 && std::fmod(far + 0.001, 1.0) < 0.01, qPrintable(QString("%1: %2").arg(kind).arg(far)));
+            // And a swipe back up: a row.
+            swipe(window, at, 30, 3);
+            QTRY_COMPARE_WITH_TIMEOUT(rowsDown(), far - 1, 2000);
+            QTest::qWait(400);
+            QCOMPARE(rowsDown(), far - 1);
         }
     }
 

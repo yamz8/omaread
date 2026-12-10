@@ -1374,7 +1374,7 @@ ApplicationWindow {
                             highlightMoveDuration: 0
                             keyNavigationEnabled: false
                             ScrollBar.vertical: ScrollBar {}
-                            TouchpadScroll {
+                            ScrollSteps {
                                 view: shelfGrid
                                 step: shelfGrid.cellHeight
                                 first: shelfGrid.originY
@@ -1474,7 +1474,7 @@ ApplicationWindow {
                             highlightMoveDuration: 0
                             keyNavigationEnabled: false
                             ScrollBar.vertical: ScrollBar {}
-                            TouchpadScroll {
+                            ScrollSteps {
                                 view: shelfList
                                 step: shelfList.rowStep
                                 first: shelfList.originY

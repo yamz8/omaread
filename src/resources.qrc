@@ -65,7 +65,7 @@
         <file alias="ReadingSettings.qml">ReadingSettings.qml</file>
         <file alias="SkimPanel.qml">SkimPanel.qml</file>
         <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>
-        <file alias="TouchpadScroll.qml">TouchpadScroll.qml</file>
+        <file alias="ScrollSteps.qml">ScrollSteps.qml</file>
         <file alias="omaread.svg">../share/omaread.svg</file>
         <file alias="skill.md">skill.md</file>
     </qresource>
