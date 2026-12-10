@@ -50,6 +50,7 @@ Popup {
             { keys: "Enter  Delete", action: qsTr("Open or forget a book in the library") },
             { keys: "Ctrl+Z", action: qsTr("Put back the book just forgotten") },
             { keys: "S  Tab  /  V", action: qsTr("Library: the order, which books, search, and covers, a list or a shelf") },
+            { keys: "T", action: qsTr("Library: books, comics or documents, when it holds more than one") },
             { keys: "L", action: qsTr("Shelf: how the spines look") },
             { keys: "M", action: qsTr("Library: mark a book finished, or not") },
             { keys: "Esc", action: qsTr("Back to the library") },

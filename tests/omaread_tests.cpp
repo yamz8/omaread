@@ -1525,6 +1525,36 @@ private slots:
         QVERIFY(again.justify());
     }
 
+    void backendRemembersTheLibrarysType() {
+        QTemporaryDir state;
+        FakePicker picker;
+        {
+            Backend backend(state.path(), &picker);
+            QCOMPARE(backend.libraryType(), QString("all"));
+            backend.setLibraryType("videos");
+            QCOMPARE(backend.libraryType(), QString("all"));
+            backend.setLibraryType("comics");
+            backend.setLibraryFilter("reading");
+            backend.save();
+        }
+        {
+            // Kept beside the filter, each its own.
+            Backend again(state.path(), &picker);
+            QCOMPARE(again.libraryType(), QString("comics"));
+            QCOMPARE(again.libraryFilter(), QString("reading"));
+        }
+        // A type the state file shouldn't hold is read as every book.
+        QFile file(state.filePath("library.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        saved.insert("libraryType", "videos");
+        QVERIFY(write(state.filePath("library.json"), QJsonDocument(saved).toJson()));
+        Backend later(state.path(), &picker);
+        QCOMPARE(later.libraryType(), QString("all"));
+        QCOMPARE(later.libraryFilter(), QString("reading"));
+    }
+
     void backendAsksForAPassword() {
         QTemporaryDir state, files;
         FakePicker picker;
@@ -3170,7 +3200,118 @@ private slots:
             const QVariantList books = window->property("shelf").toList();
             QCOMPARE(books.value(shown->property("currentIndex").toInt()).toMap().value("path").toString(), opened);
         }
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowShowsOneTypeAtATime() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        writeText(books.filePath("one.md"), "# One\nText.\n");
+        writeText(books.filePath("two.md"), "# Two\nText.\n");
+        backend.setFolders({books.path()});
+        backend.setLibraryView("shelf");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        auto *bookshelf = item(window->contentItem(), "bookshelf");
+        auto *types = item(window->contentItem(), "shelfTypes");
+        auto *tag = item(window->contentItem(), "shelfShowingTag");
+        const auto shown = [&] { return window->property("shelf").toList().size(); };
+        QTRY_COMPARE(bookshelf->property("count").toInt(), 2);
+
+        // Documents alone: no types to choose, and T does nothing.
+        QTest::keyClick(window, Qt::Key_Slash);
+        QTRY_VERIFY(item(window->contentItem(), "shelfFindBar")->isVisible());
+        QVERIFY(!types->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item(window->contentItem(), "shelfFindBar")->isVisible());
+        QTest::keyClick(window, Qt::Key_T);
+        QCOMPARE(backend.libraryType(), QString("all"));
+
+        // A book beside them, and there is a choice, on the bar beside the filters.
+        writeChapterEpub(books.filePath("novel.epub"), "<p>Once.</p>", {}, "Novel");
+        QTRY_COMPARE(bookshelf->property("count").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_Slash);
+        QTRY_VERIFY(types->isVisible());
+        // Both fit on the bar, the order still at its end; a window too
+        // narrow for both keeps the filters, and T.
+        auto *order = item(window->contentItem(), "shelfOrder");
+        auto *bar = item(window->contentItem(), "shelfFindBar");
+        for (int width : {1300, 1000, 900, 700}) {
+            window->setWidth(width);
+            QTRY_COMPARE(int(bar->width()), width);
+            QVERIFY2(order->mapToItem(bar, QPointF(order->width(), 0)).x() <= bar->width(), qPrintable(QString::number(width)));
+            QCOMPARE(types->isVisible(), width >= 900);
+        }
+        window->setWidth(1300);
+        // A click on a type chooses it, as on a filter.
+        QTRY_VERIFY(types->isVisible());
+        QQuickItem *documents = nullptr;
+        for (QQuickItem *chip : types->childItems())
+            if (chip->property("modelData").toMap().value("key").toString() == "documents")
+                documents = chip;
+        QVERIFY(documents);
+        QTest::mouseClick(window, Qt::LeftButton, {}, documents->mapToScene(QPointF(documents->width() / 2, documents->height() / 2)).toPoint());
+        QCOMPARE(backend.libraryType(), QString("documents"));
+        QCOMPARE(shown(), 2);
+        backend.setLibraryType("all");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item(window->contentItem(), "shelfFindBar")->isVisible());
+
+        // T steps through the types the library holds, and round to all.
+        QTest::keyClick(window, Qt::Key_T);
+        QCOMPARE(backend.libraryType(), QString("books"));
+        QCOMPARE(shown(), 1);
+        QTRY_COMPARE(bookshelf->property("count").toInt(), 1);
+        QTRY_VERIFY(tag->isVisible());
+        QCOMPARE(window->property("showingName").toString(), QString("Books"));
+        QTest::keyClick(window, Qt::Key_T);
+        QCOMPARE(backend.libraryType(), QString("documents"));
+        QCOMPARE(shown(), 2);
+        // With a filter too, both must hold, and the tag names both.
+        QTest::keyClick(window, Qt::Key_Tab);
+        QCOMPARE(backend.libraryFilter(), QString("reading"));
+        QCOMPARE(shown(), 0);
+        QCOMPARE(window->property("showingName").toString(), QString("Documents · Reading"));
+        QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(shown(), 2);
+        QTest::keyClick(window, Qt::Key_T);
+        QCOMPARE(backend.libraryType(), QString("all"));
+        QCOMPARE(shown(), 3);
+        QTRY_VERIFY(!tag->isVisible());
+
+        // A type with nothing left in it shows every book, not an empty
+        // shelf with no way out.
+        backend.setLibraryType("comics");
+        QCOMPARE(window->property("shelfType").toString(), QString("all"));
+        QCOMPARE(shown(), 3);
+        backend.setLibraryType("books");
+        QCOMPARE(shown(), 1);
+        backend.forgetPath(books.filePath("novel.epub"));
+        QCOMPARE(window->property("shelfType").toString(), QString("all"));
+        QCOMPARE(shown(), 2);
+        QVERIFY(!tag->isVisible());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
     void windowShelfWorksByMouseAlone() {

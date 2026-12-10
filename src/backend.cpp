@@ -148,6 +148,8 @@ void Backend::readState() {
         m_librarySort = value;
     if (const QString value = state.value("libraryFilter").toString(); QStringList{"all", "reading", "unread", "finished"}.contains(value))
         m_libraryFilter = value;
+    if (const QString value = state.value("libraryType").toString(); libraryTypes().contains(value))
+        m_libraryType = value;
     if (state.contains("folders")) {
         m_folders.clear();
         for (const QJsonValue &folder : state.value("folders").toArray())
@@ -239,7 +241,7 @@ void Backend::save() {
                  days.insert(it.key(), std::round(it.value()));
              return days;
          }()}, {"librarySort", m_librarySort}, {"libraryFilter", m_libraryFilter},
-        {"spineStyle", m_spineStyle},
+        {"libraryType", m_libraryType}, {"spineStyle", m_spineStyle},
         {"books", books}};
     QDir().mkpath(QFileInfo(m_stateFile).path());
     // Atomic, so a crash mid-write never loses the whole library.

@@ -392,11 +392,22 @@ ApplicationWindow {
              : filter === "unread" ? !book.started && !book.finished
              : filter === "finished" ? book.finished : true
     }
-    function countIn(filter) { return backend.library.filter(b => inFilter(b, filter)).length }
+    // And of which type: an EPUB is a book; a PDF, Markdown or text, a document.
+    function typeOf(book) { return book.kind === "epub" ? "books" : book.kind === "comic" ? "comics" : "documents" }
+    function inType(book, type) { return type === "all" || typeOf(book) === type }
+    // The types the library holds: only with more than one is there a choice.
+    readonly property var libraryTypes: ["books", "comics", "documents"].filter(t => backend.library.some(b => typeOf(b) === t))
+    // The type chosen, or every book when nothing of that type is left, so
+    // the library never empties with no way back.
+    readonly property string shelfType: libraryTypes.length > 1 && libraryTypes.includes(backend.libraryType)
+                                        ? backend.libraryType : "all"
+    // How many books a choice would show, with the other choice as it is.
+    function countIn(filter) { return backend.library.filter(b => inFilter(b, filter) && inType(b, shelfType)).length }
+    function countOfType(type) { return backend.library.filter(b => inType(b, type) && inFilter(b, backend.libraryFilter)).length }
     readonly property var shelf: {
         const words = shelfSearch.text.trim().toLowerCase()
         const collator = (a, b) => a.localeCompare(b, Qt.locale().name, { numeric: true, sensitivity: "base" })
-        const books = backend.library.filter(b => inFilter(b, backend.libraryFilter)
+        const books = backend.library.filter(b => inFilter(b, backend.libraryFilter) && inType(b, shelfType)
             && (words === "" || b.title.toLowerCase().includes(words) || (b.author || "").toLowerCase().includes(words)))
         const sort = backend.librarySort
         // A series stands together, in its order, where its name would.
@@ -448,6 +459,14 @@ ApplicationWindow {
         return key === "reading" ? qsTr("Reading") : key === "unread" ? qsTr("Not started")
              : key === "finished" ? qsTr("Finished") : qsTr("All")
     }
+    function typeName(key) {
+        return key === "books" ? qsTr("Books") : key === "comics" ? qsTr("Comics")
+             : key === "documents" ? qsTr("Documents") : qsTr("All")
+    }
+    // Which books, when not every one: the type, then how far read.
+    readonly property string showingName: [shelfType !== "all" ? typeName(shelfType) : "",
+                                           backend.libraryFilter !== "all" ? filterName(backend.libraryFilter) : ""]
+                                          .filter(t => t !== "").join(" · ")
     // Covers, a list, a bookshelf of spines, or one of covers, in turn.
     function nextView() {
         const views = ["grid", "list", "shelf", "display"]
@@ -465,6 +484,11 @@ ApplicationWindow {
     function nextFilter(step) {
         const filters = ["all", "reading", "unread", "finished"]
         backend.libraryFilter = filters[(filters.indexOf(backend.libraryFilter) + step + filters.length) % filters.length]
+    }
+    // Only through the types the library holds.
+    function nextType() {
+        const types = ["all"].concat(libraryTypes)
+        backend.libraryType = types[(types.indexOf(shelfType) + 1) % types.length]
     }
     // The book chosen, kept within the ones shown as a search or filter narrows them.
     // A book with highlights or bookmarks asks first: forgetting it loses them.
@@ -1210,7 +1234,7 @@ ApplicationWindow {
 
     // The library: arrows through the books, Enter to open, Delete to
     // forget, M to mark read, S for the order, V for covers or a list, Tab
-    // for which books, / to search.
+    // for which books, T for books, comics or documents, / to search.
     Shortcut { sequence: "Down"; enabled: win.shelfKeys; onActivated: win.moveShelf(Qt.Key_Down) }
     Shortcut { sequence: "Up"; enabled: win.shelfKeys; onActivated: win.moveShelf(Qt.Key_Up) }
     Shortcut { sequence: "Left"; enabled: win.shelfKeys; onActivated: win.moveShelf(Qt.Key_Left) }
@@ -1235,6 +1259,7 @@ ApplicationWindow {
     Shortcut { sequence: "L"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.nextSpine() }
     Shortcut { sequence: "Tab"; enabled: win.shelfKeys; onActivated: win.nextFilter(1) }
     Shortcut { sequences: ["Backtab", "Shift+Backtab", "Shift+Tab"]; enabled: win.shelfKeys; onActivated: win.nextFilter(-1) }
+    Shortcut { sequence: "T"; enabled: win.shelfKeys && win.libraryTypes.length > 1; onActivated: win.nextType() }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -1310,8 +1335,8 @@ ApplicationWindow {
                         Label {
                             objectName: "shelfShowing"
                             Layout.alignment: Qt.AlignBaseline
-                            visible: backend.libraryFilter !== "all" && !shelfFindBar.visible && backend.library.length > 0
-                            text: win.filterName(backend.libraryFilter)
+                            visible: win.showingName !== "" && !shelfFindBar.visible && backend.library.length > 0
+                            text: win.showingName
                             color: showingArea.containsMouse ? theme.foreground : theme.accent
                             font.pixelSize: Math.round(win.uiSize * 1.3)
                             MouseArea {
@@ -1566,7 +1591,7 @@ ApplicationWindow {
                             faceOut: backend.libraryView === "display"
                             fullBleed: true
                             spineStyle: backend.spineStyle
-                            arrangement: backend.libraryFilter + "|" + backend.librarySort + "|" + shelfSearch.text.trim()
+                            arrangement: backend.libraryFilter + "|" + win.shelfType + "|" + backend.librarySort + "|" + shelfSearch.text.trim()
                             footCovered: shelfFindBar.visible
                             model: win.shelf
                             onActivated: win.openShelf()
@@ -1734,11 +1759,15 @@ ApplicationWindow {
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             color: win.muted
-                            text: shelfSearch.text.trim() !== "" ? qsTr("No books match “%1”.").arg(shelfSearch.text.trim())
+                            // With a type chosen, saying so, as it may be why.
+                            text: (shelfSearch.text.trim() !== "" ? qsTr("No books match “%1”.").arg(shelfSearch.text.trim())
                                  : backend.libraryFilter === "reading" ? qsTr("Nothing you're reading just now.")
                                  : backend.libraryFilter === "unread" ? qsTr("Every book here has been started.")
                                  : backend.libraryFilter === "finished" ? qsTr("No books finished yet.")
-                                 : qsTr("No books here yet.")
+                                 : qsTr("No books here yet."))
+                                 + (win.shelfType === "books" ? " " + qsTr("Only books are shown.")
+                                    : win.shelfType === "comics" ? " " + qsTr("Only comics are shown.")
+                                    : win.shelfType === "documents" ? " " + qsTr("Only documents are shown.") : "")
                         }
                     }
                 }
@@ -1751,7 +1780,7 @@ ApplicationWindow {
                     anchors.bottom: parent.bottom
                     anchors.margins: 16
                     z: 2
-                    visible: parent.cased && backend.libraryFilter !== "all" && !shelfFindBar.visible && backend.library.length > 0
+                    visible: parent.cased && win.showingName !== "" && !shelfFindBar.visible && backend.library.length > 0
                     implicitWidth: tagLabel.implicitWidth + 24
                     implicitHeight: Math.round(win.uiSize * 2.2)
                     radius: height / 2
@@ -1760,7 +1789,7 @@ ApplicationWindow {
                     Label {
                         id: tagLabel
                         anchors.centerIn: parent
-                        text: win.filterName(backend.libraryFilter) + "  " + win.number(win.shelf.length)
+                        text: win.showingName + "  " + win.number(win.shelf.length)
                         color: tagArea.containsMouse ? theme.accentForeground : theme.accent
                     }
                     MouseArea {
@@ -1808,7 +1837,7 @@ ApplicationWindow {
                             id: shelfSearch
                             objectName: "shelfSearch"
                             // Less of it on a narrow window, so the filters and order still fit.
-                            Layout.preferredWidth: win.width < 760 ? 140 : 300
+                            Layout.preferredWidth: win.width < (typeChips.visible ? 1060 : 760) ? 140 : 300
                             Layout.minimumWidth: 140
                             placeholder: qsTr("Search titles and authors")
                             Keys.onEscapePressed: win.closeShelfFind()
@@ -1878,6 +1907,60 @@ ApplicationWindow {
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: backend.libraryFilter = chip.modelData.key
+                                    }
+                                }
+                            }
+                        }
+                        // The types, as the filters are, set apart from them: only
+                        // for a library holding more than one, and a window wide
+                        // enough for both; narrower, T on the shelf still steps them.
+                        Rectangle {
+                            visible: typeChips.visible
+                            implicitWidth: 1
+                            implicitHeight: Math.round(win.uiSize * 1.2)
+                            color: win.edge
+                        }
+                        Row {
+                            id: typeChips
+                            objectName: "shelfTypes"
+                            visible: win.libraryTypes.length > 1 && win.width >= 900
+                            spacing: Math.round(win.uiSize * 1.4)
+                            Repeater {
+                                model: ["all"].concat(win.libraryTypes).map(key => ({ key: key, label: win.typeName(key) }))
+                                delegate: Item {
+                                    id: typeChip
+                                    required property var modelData
+                                    readonly property bool chosen: win.shelfType === modelData.key
+                                    Accessible.role: Accessible.RadioButton
+                                    Accessible.name: typeChip.modelData.label
+                                    Accessible.checked: chosen
+                                    Accessible.onPressAction: backend.libraryType = modelData.key
+                                    implicitWidth: typeLabel.implicitWidth
+                                    implicitHeight: Math.round(win.uiSize * 2.1)
+                                    Label {
+                                        id: typeLabel
+                                        anchors.centerIn: parent
+                                        text: typeChip.chosen && typeChip.modelData.key !== "all"
+                                              ? typeChip.modelData.label + "  " + win.number(win.countOfType(typeChip.modelData.key))
+                                              : typeChip.modelData.label
+                                        color: typeChip.chosen || typeArea.containsMouse ? theme.foreground : win.muted
+                                    }
+                                    Rectangle {
+                                        anchors.left: typeLabel.left
+                                        anchors.right: typeLabel.right
+                                        anchors.top: typeLabel.bottom
+                                        anchors.topMargin: 3
+                                        height: 2
+                                        radius: 1
+                                        color: theme.accent
+                                        visible: typeChip.chosen
+                                    }
+                                    MouseArea {
+                                        id: typeArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: backend.libraryType = typeChip.modelData.key
                                     }
                                 }
                             }
