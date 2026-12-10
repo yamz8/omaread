@@ -20,7 +20,7 @@ Like a printed book's running head, the footer names the part and chapter, "Part
 
 ## Finding your way
 
-`T`, or a click on the chapter's name in the footer, opens the contents over the page, set like a printed book's contents page in the book's own type, with leaders to each chapter's page and, for a chapter named only by its number, the words it begins with. It opens on the chapter being read, with the parts you aren't in folded to one line each; `Enter` goes to the chapter chosen, or opens out a folded part, and `→` and `←` open and fold them. `Ctrl+N` opens the notebook in a dialog of the same kind: your bookmarks, highlights and notes together in reading order, filtered by kind with `Tab`; `Enter` goes to the one chosen, and `Delete` removes it. `G` skims the whole book a page or a chapter at a time, showing each page's first lines, and goes to a page by its number. `/` searches the book for words that begin with what you type, listing each match in the words around it. After any jump, through the contents, a link, a bookmark or a search, `Backspace` goes back to where you were. `Tab` steps through the links and note numbers on the page, for the keyboard.
+`T`, or a click on the chapter's name in the footer, opens the contents over the page, set like a printed book's contents page in the book's own type, with leaders to each chapter's page and, for a chapter named only by its number, the words it begins with. It opens on the chapter being read, with the parts you aren't in folded to one line each; `Enter` goes to the chapter chosen, or opens out a folded part, and `→` and `←` open and fold them. `Ctrl+N` opens the notebook in a dialog of the same kind: your bookmarks, highlights and notes together in reading order, filtered by kind with `Tab`; `Enter` goes to the one chosen, and `Delete` removes it. `G` skims the whole book a page or a chapter at a time, showing each page's first lines, and goes to a page by its number. `/` searches the book for words that begin with what you type, listing each match in the words around it; `Esc` puts the list away and keeps the matches, for `N` and `Shift+N` to go through, until `Esc` again. After any jump, through the contents, a link, a bookmark or a search, `Backspace` goes back to where you were. `Tab` steps through the links and note numbers on the page, for the keyboard.
 
 ## Highlights and notes
 
@@ -99,11 +99,11 @@ omaread skill install               # teach coding agents to use these commands
 
 ## How it reads
 
-- **EPUB**: each chapter is laid out as text, its stylesheet applied by Omaread itself, since Qt's rich text understands little of the CSS books are set with. The table of contents comes from the EPUB 3 nav document, or the EPUB 2 NCX, and the notes from what EPUB 3 marks as footnotes and endnotes.
+- **EPUB**: each chapter is laid out as text, its stylesheet applied by Omaread itself, since Qt's rich text understands little of the CSS books are set with. The table of contents comes from the EPUB 3 nav document, or the EPUB 2 NCX, and the notes from what EPUB 3 marks as footnotes and endnotes. A copy-protected EPUB says that it is, and stays closed.
 - **PDF**: drawn page by page with poppler, as Signed draws them, with its outline, links, and words to search and copy.
 - **Comics**: the images in a ZIP, RAR, 7z or tar archive, in page-number order, and their `ComicInfo.xml`. Panels are found by the gutters between them.
 - **Markdown**: one section for each first- and second-level heading, which make up the table of contents.
-- **Text**: split into sections of about 20,000 characters, always between paragraphs.
+- **Text**: split into sections of about 20,000 characters, always between paragraphs, or between lines where a text has no blank ones.
 
 ## Building
 
