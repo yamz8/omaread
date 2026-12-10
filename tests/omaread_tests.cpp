@@ -551,6 +551,20 @@ private slots:
         QVERIFY2(timer.elapsed() < 10000, "a drawing should be measured, not drawn");
     }
 
+    void epubLeavesOldMarkupsColorsAndBackgroundsOut() {
+        // Old markup's own colors go like a stylesheet's, and a background
+        // picture named on the web is never asked for.
+        QTemporaryDir dir;
+        Book::Error error;
+        const auto book = Book::load(writeChapterEpub(dir.filePath("old.epub"),
+            "<table background=\"http://example.com/bg.png\"><tr><td bgcolor=\"#ff0000\">"
+            "<font color=\"red\" face=\"Comic Sans MS\">Cell.</font></td></tr></table>"), 1, &error);
+        QVERIFY(book);
+        QVERIFY(book->plainText(0).contains("Cell."));
+        for (const char *gone : {"example.com", "bgcolor", "Comic Sans", "color=\"red\""})
+            QVERIFY2(!book->sections[0].contains(gone), gone);
+    }
+
     void epubSaysWhenItIsCopyProtected() {
         QTemporaryDir dir;
         Book::Error error = Book::Error::None;

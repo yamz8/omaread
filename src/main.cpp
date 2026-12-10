@@ -5,6 +5,10 @@
 #include <QIcon>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QQmlNetworkAccessManagerFactory>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -18,6 +22,28 @@
 #include "theme.h"
 #include "themefade.h"
 #include "translator.h"
+
+// A book is read from its file and nothing else: whatever it names on the
+// web, a picture behind a table or a stylesheet, is never fetched. Only
+// what is on this computer or compiled in is loaded.
+class LocalOnly : public QNetworkAccessManager {
+public:
+    using QNetworkAccessManager::QNetworkAccessManager;
+
+protected:
+    QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *data) override {
+        const QString scheme = request.url().scheme();
+        if (scheme == "file" || scheme == "qrc" || scheme == "data" || scheme.isEmpty())
+            return QNetworkAccessManager::createRequest(operation, request, data);
+        QNetworkRequest nowhere(request);
+        nowhere.setUrl(QUrl("data:,"));
+        return QNetworkAccessManager::createRequest(operation, nowhere, data);
+    }
+};
+class LocalOnlyFactory : public QQmlNetworkAccessManagerFactory {
+public:
+    QNetworkAccessManager *create(QObject *parent) override { return new LocalOnly(parent); }
+};
 
 int main(int argc, char *argv[]) {
     // Commands and help draw no window, so they must not need a display, even
@@ -70,6 +96,8 @@ int main(int argc, char *argv[]) {
     QObject::connect(&theme, &Theme::changed, &backend, [&] { backend.setInk(theme.foreground()); });
 
     QQmlApplicationEngine engine;
+    static LocalOnlyFactory localOnly;
+    engine.setNetworkAccessManagerFactory(&localOnly);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);

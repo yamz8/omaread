@@ -1,6 +1,7 @@
 #include "stylesheet.h"
 
 #include <QRegularExpression>
+#include <QSet>
 #include <QXmlStreamReader>
 
 #include <algorithm>
@@ -890,6 +891,13 @@ private:
         *out += '<' + styled->tag;
         for (const auto &[name, value] : styled->node->attributes) {
             if (name == "class" || name == "style" || name.startsWith("xmlns"))
+                continue;
+            // Old markup's own colors and typeface are left out like the
+            // stylesheet's, and a background picture with them: it may be
+            // anywhere on the web, and a book has no business calling there.
+            static const QSet<QString> presentational{"background", "bgcolor", "color", "face", "text",
+                                                      "link", "vlink", "alink", "bordercolor"};
+            if (presentational.contains(name.toLower()))
                 continue;
             *out += ' ' + name + "=\"" + escapeText(value).replace('"', "&quot;") + '"';
         }
