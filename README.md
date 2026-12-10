@@ -119,7 +119,7 @@ cmake --install build --prefix ~/.local   # put it in the app launcher
 
 ## Translations
 
-The interface is translated into Omarchy's 49 languages, in `src/i18n`. `en.json` lists every string, and the tests check each catalog against it. When strings change, `scripts/i18n-sync.py` and its workflow bring the other languages up to date.
+The interface follows Omarchy's language, with catalogs for its 49 languages in `src/i18n`. Translation is still in progress: the first strings are done in every language, and the rest show in English until they are. `en.json` lists every string, and the tests check each catalog against it. When strings change, `scripts/i18n-sync.py` and its workflow bring the other languages up to date.
 
 ## License
 
