@@ -1374,6 +1374,12 @@ ApplicationWindow {
                             highlightMoveDuration: 0
                             keyNavigationEnabled: false
                             ScrollBar.vertical: ScrollBar {}
+                            TouchpadScroll {
+                                view: shelfGrid
+                                step: shelfGrid.cellHeight
+                                first: shelfGrid.originY
+                                last: Math.max(first, shelfGrid.originY + shelfGrid.contentHeight + shelfGrid.bottomMargin - shelfGrid.height)
+                            }
 
                             delegate: Item {
                                 id: card
@@ -1468,6 +1474,12 @@ ApplicationWindow {
                             highlightMoveDuration: 0
                             keyNavigationEnabled: false
                             ScrollBar.vertical: ScrollBar {}
+                            TouchpadScroll {
+                                view: shelfList
+                                step: shelfList.rowStep
+                                first: shelfList.originY
+                                last: Math.max(first, shelfList.originY + shelfList.contentHeight + shelfList.bottomMargin - shelfList.height)
+                            }
 
                             delegate: Rectangle {
                                 id: row
@@ -2065,6 +2077,9 @@ ApplicationWindow {
                             // flowing book's text larger or smaller; a pinch zooms too.
                             WheelHandler {
                                 acceptedModifiers: Qt.ControlModifier
+                                // Qt on Wayland calls every pointer on a seat with a
+                                // touchpad a touchpad, the mouse included.
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                                 target: null
                                 // A step of text size for each notch's worth: a touchpad
                                 // and a finer wheel send a notch in many small parts.
@@ -2087,33 +2102,35 @@ ApplicationWindow {
                                 acceptedModifiers: Qt.NoModifier
                                 enabled: !backend.paged
                                 target: null
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                                 property real gathered: 0
                                 property real notched: 0
-                                property double rested: 0
+                                property bool swipeTurned: false
                                 onWheel: event => {
-                                    // A mouse wheel's notch turns a page, whole or
-                                    // sent in parts as a finer wheel sends it.
-                                    if (event.pixelDelta.y === 0) {
-                                        if (notched * event.angleDelta.y < 0)
-                                            notched = 0
-                                        notched += event.angleDelta.y
-                                        if (Math.abs(notched) >= 120) {
-                                            notched < 0 ? win.forward() : win.backward()
-                                            notched = 0
+                                    // A touchpad's swipe comes in phases, and turns one
+                                    // page once it has gone far enough, however long it goes on.
+                                    if (event.phase !== Qt.NoScrollPhase) {
+                                        if (event.phase === Qt.ScrollBegin) {
+                                            gathered = 0
+                                            swipeTurned = false
+                                        }
+                                        if (swipeTurned)
+                                            return
+                                        gathered += event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 8
+                                        if (Math.abs(gathered) >= 40) {
+                                            gathered < 0 ? win.forward() : win.backward()
+                                            swipeTurned = true
                                         }
                                         return
                                     }
-                                    // A touchpad's swipe turns one, however long it glides on.
-                                    const now = Date.now()
-                                    if (now - rested < 280) {
-                                        rested = now
-                                        return
-                                    }
-                                    gathered += event.pixelDelta.y
-                                    if (Math.abs(gathered) >= 60) {
-                                        gathered < 0 ? win.forward() : win.backward()
-                                        gathered = 0
-                                        rested = now
+                                    // A mouse wheel's notch turns a page, whole or
+                                    // sent in parts as a finer wheel sends it.
+                                    if (notched * event.angleDelta.y < 0)
+                                        notched = 0
+                                    notched += event.angleDelta.y
+                                    if (Math.abs(notched) >= 120) {
+                                        notched < 0 ? win.forward() : win.backward()
+                                        notched = 0
                                     }
                                 }
                             }

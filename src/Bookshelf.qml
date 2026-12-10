@@ -270,17 +270,28 @@ Flickable {
         scrollToRow(Math.abs(moved) < rowHeight * 0.15 ? Math.round(at)
                     : moved > 0 ? Math.ceil(at - 0.15) : Math.floor(at + 0.15))
     }
-    // The wheel: a shelf a notch; a touchpad's glide settles on the nearest.
+    // The wheel: a shelf a notch. A touchpad's swipe, which comes in phases,
+    // is followed, and when the fingers lift goes on to the next shelf the
+    // way it went, however short: never back to the one it left.
     property real wheelHeld: 0
     WheelHandler {
         enabled: shelf.fullBleed
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onWheel: event => {
-            if (event.pixelDelta.y !== 0) {
-                glide.stop()
-                shelf.contentY = Math.max(0, Math.min(shelf.lastRow * shelf.rowHeight, shelf.contentY - event.pixelDelta.y))
-                shelf.wheelHeld = -event.pixelDelta.y
-                wheelRest.restart()
+            if (event.phase !== Qt.NoScrollPhase) {
+                if (event.phase === Qt.ScrollBegin)
+                    shelf.wheelHeld = 0
+                if (event.phase === Qt.ScrollEnd) {
+                    wheelRest.stop()
+                    wheelRest.triggered()
+                } else if (event.pixelDelta.y !== 0 || event.angleDelta.y !== 0) {
+                    glide.stop()
+                    const before = shelf.contentY
+                    const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 8
+                    shelf.contentY = Math.max(0, Math.min(shelf.lastRow * shelf.rowHeight, shelf.contentY - dy))
+                    shelf.wheelHeld += shelf.contentY - before
+                    wheelRest.restart()
+                }
             } else {
                 const notches = Math.trunc(event.angleDelta.y / 120) || Math.sign(event.angleDelta.y)
                 shelf.scrollToRow(Math.round(shelf.scrollTarget() / shelf.rowHeight) - notches)
@@ -293,7 +304,9 @@ Flickable {
         interval: 140
         onTriggered: {
             const at = shelf.contentY / shelf.rowHeight
-            shelf.scrollToRow(shelf.wheelHeld > 0 ? Math.ceil(at - 0.25) : Math.floor(at + 0.25))
+            const held = shelf.wheelHeld
+            shelf.wheelHeld = 0
+            shelf.scrollToRow(Math.abs(held) < 2 ? Math.round(at) : held > 0 ? Math.ceil(at - 0.02) : Math.floor(at + 0.02))
         }
     }
     // A new size or fewer books: back onto a shelf.

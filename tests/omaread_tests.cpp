@@ -65,6 +65,30 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+// A wheel event as Qt on Wayland sends it on a seat with a touchpad: from a
+// device called a touchpad, the mouse's wheel included. A swipe comes in
+// phases with a few pixels a step; a mouse's notch has no phase.
+void sendScroll(QQuickWindow *window, QPointF at, int pixels, int angle, Qt::ScrollPhase phase) {
+    static QPointingDevice touchpad("touchpad", 4242, QInputDevice::DeviceType::TouchPad,
+                                    QPointingDevice::PointerType::Finger,
+                                    QInputDevice::Capability::Position | QInputDevice::Capability::Scroll
+                                        | QInputDevice::Capability::PixelScroll,
+                                    1, 0);
+    QWheelEvent event(at, window->mapToGlobal(at), QPoint(0, pixels), QPoint(0, angle), Qt::NoButton, Qt::NoModifier,
+                      phase, false, Qt::MouseEventNotSynthesized, &touchpad);
+    QCoreApplication::sendEvent(window, &event);
+}
+
+// A two-finger swipe: begun, so many steps of so many pixels, and ended.
+void swipe(QQuickWindow *window, QPointF at, int steps, int pixels) {
+    sendScroll(window, at, 0, 0, Qt::ScrollBegin);
+    for (int i = 0; i < steps; ++i) {
+        sendScroll(window, at, pixels, pixels * 12, Qt::ScrollUpdate);
+        QTest::qWait(8);
+    }
+    sendScroll(window, at, 0, 0, Qt::ScrollEnd);
+}
+
 // A hyprctl that answers with response.json beside it and counts its calls.
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
@@ -2432,6 +2456,14 @@ private slots:
                          Qt::NoModifier, Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(window, &back);
         QTRY_COMPARE(view->property("contentY").toDouble(), tops[3].toDouble());
+        // So do a mouse's notch and a touchpad's swipe from a device Qt calls a
+        // touchpad, as on Wayland: a swipe a page, however long.
+        sendScroll(window, middle, -15, -120, Qt::NoScrollPhase);
+        QTRY_COMPARE(view->property("contentY").toDouble(), tops[4].toDouble());
+        swipe(window, middle, 30, 3);
+        QTRY_COMPARE(view->property("contentY").toDouble(), tops[3].toDouble());
+        QTest::qWait(300);
+        QCOMPARE(view->property("contentY").toDouble(), tops[3].toDouble());
         // Back from a chapter's first page is the last page of the one before.
         QTest::keyClick(window, Qt::Key_End);
         QTRY_COMPARE(backend.section(), 1);
@@ -3372,6 +3404,64 @@ private slots:
         QTRY_VERIFY(backend.isOpen());
         QCOMPARE(backend.title(), QString("Dropped"));
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowFollowsATouchpad() {
+        // A touchpad's two-finger swipe, as Qt on Wayland sends it: a begin,
+        // many small steps (a few pixels each with Omarchy's scroll factor),
+        // and an end when the fingers lift. Every view moves on with it to the
+        // next whole row, rather than springing back to the one it left.
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        // Enough that even the narrow spines fill more shelves than show.
+        for (int i = 0; i < 160; ++i)
+            writeText(books.filePath(QString("book%1.md").arg(i, 3, 10, QChar('0'))), QString("# Book %1\nText.\n").arg(i).toUtf8());
+        backend.setFolders({books.path()});
+        backend.setLibraryView("grid");
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(1176, 625);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+
+        const QList<QPair<QString, QString>> views{{"grid", "shelf"}, {"list", "shelfList"}, {"shelf", "bookshelf"}};
+        for (const auto &[kind, name] : views) {
+            backend.setLibraryView(kind);
+            auto *view = item(window->contentItem(), name);
+            QVERIFY2(view, qPrintable(name));
+            QTRY_VERIFY(view->isVisible());
+            QTRY_VERIFY(view->property("count").toInt() == 160);
+            const auto top = [&] { return view->property("contentY").toDouble() - view->property("originY").toDouble(); };
+            const auto still = [&] { return !view->property("moving").toBool() && !view->property("flicking").toBool(); };
+            QTRY_VERIFY(still());
+            const double start = top();
+            // A short swipe down, well under half a row: on to the next.
+            const QPointF at = view->mapToScene(QPointF(view->width() / 2, view->height() / 2));
+            swipe(window, at, 20, -3);
+            QTRY_VERIFY2(still(), qPrintable(kind));
+            QTest::qWait(400);
+            const double down = top();
+            QVERIFY2(down > start + 1, qPrintable(QString("%1: %2 -> %3").arg(kind).arg(start).arg(down)));
+            // And back up the same way.
+            swipe(window, at, 20, 3);
+            QTRY_VERIFY2(still(), qPrintable(kind));
+            QTest::qWait(400);
+            QVERIFY2(top() < down - 1, qPrintable(QString("%1: %2 -> %3").arg(kind).arg(down).arg(top())));
+        }
     }
 
     void windowScrollsCoversByWholeRows() {
