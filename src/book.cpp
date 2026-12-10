@@ -294,14 +294,20 @@ QSize imageSize(const QByteArray &data) {
 }
 
 // An image no bigger than 128 px, enough to tell what kind of image it is.
-// A drawing gives none, and is taken as it comes.
+// A drawing is drawn for it only when plain: one that uses its own parts
+// over again can be made to take minutes, and is taken as it comes.
 QImage smallImage(const QByteArray &data) {
     QByteArray copy = data;
     QBuffer buffer(&copy);
     buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer);
-    if (isSvg(reader))
+    if (isSvg(reader) && (data.size() > 512 * 1024 || data.contains("<use") || data.contains(":use")))
         return {};
+    if (isSvg(reader)) {
+        const QSize drawn = svgSize(data);
+        reader.setScaledSize(drawn.isEmpty() ? QSize(128, 128) : drawn.scaled(128, 128, Qt::KeepAspectRatio));
+        return reader.read();
+    }
     const QSize size = reader.size();
     if (size.isValid() && (size.width() > 128 || size.height() > 128))
         reader.setScaledSize(size.scaled(128, 128, Qt::KeepAspectRatio));

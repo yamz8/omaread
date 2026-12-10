@@ -534,6 +534,14 @@ private slots:
                                                       "Fixture", {{"slow.png", slowDrawing()}},
                                                       "<item id=\"slow\" href=\"slow.png\" media-type=\"image/png\"/>"), 1, &error);
         QVERIFY(book);
+        // A plain drawing in black on nothing is still taken for ink, to follow the theme.
+        const QByteArray lettering = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"100\">"
+                                     "<rect x=\"20\" y=\"20\" width=\"200\" height=\"40\" fill=\"#000\"/></svg>";
+        const auto inked = Book::load(writeChapterEpub(dir.filePath("ink.epub"), "<p>Seen.</p><img src=\"title.svg\" alt=\"\"/>", {},
+                                                       "Fixture", {{"title.svg", lettering}},
+                                                       "<item id=\"title\" href=\"title.svg\" media-type=\"image/svg+xml\"/>"), 1, &error);
+        QVERIFY(inked);
+        QVERIFY2(inked->sections[0].contains("/ink/"), qPrintable(inked->sections[0]));
         // In a comic it is no page, beside the picture that is one.
         const QString comic = dir.filePath("drawing.cbz");
         QVERIFY(writeZip(comic, {{"page1.png", png(30, 20)}, {"page2.png", slowDrawing()}}));
@@ -3592,6 +3600,29 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_COMPARE(backend.hitCount(), 0);
         QVERIFY(backend.isOpen());
+        // With several matches, N and Shift+N step through them from the page.
+        QTest::keyClick(window, Qt::Key_Slash);
+        QTRY_VERIFY(findField->hasActiveFocus());
+        typeInto(window, "line");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(backend.hitCount() >= 3);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(window->property("reading").toBool());
+        const int first = backend.hitIndex();
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_COMPARE(backend.hitIndex(), first + 1);
+        QVERIFY(window->property("reading").toBool());
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_COMPARE(backend.hitIndex(), first + 2);
+        QVERIFY(window->property("reading").toBool());
+        QTest::keyClick(window, Qt::Key_N, Qt::ShiftModifier);
+        QTRY_COMPARE(backend.hitIndex(), first + 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(backend.hitCount(), 0);
+        QVERIFY(backend.isOpen());
+        backend.goTo(2);
+        QTRY_COMPARE(backend.section(), 2);
+        QTRY_VERIFY(window->property("reading").toBool());
         prose->setProperty("cursorPosition", 0);
         QMetaObject::invokeMethod(prose, "select", Q_ARG(int, 0), Q_ARG(int, 5));
         QTest::keySequence(window, QKeySequence::Copy);
