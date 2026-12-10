@@ -10,6 +10,8 @@ Omaread is for reading books from start to finish. It follows the Omarchy theme 
 omaread open book.epub
 ```
 
+There is one Omaread window. Opening another book, from a terminal or a file manager, brings that window forward with the book in it.
+
 ## Reading
 
 An EPUB is set the way the book itself sets it, from its own stylesheet: first-line indents, small capitals, centered headings, scene breaks, epigraphs, and the indented lines of poems. Its colors and typeface are left out, so every book follows the theme and your reading settings: `S` chooses serif or sans, the text size, line spacing, column width, and ragged or justified lines. Title pages drawn in black ink take the theme's text color.

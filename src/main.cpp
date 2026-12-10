@@ -20,6 +20,7 @@
 
 #include "backend.h"
 #include "cli.h"
+#include "onewindow.h"
 #include "theme.h"
 #include "themefade.h"
 #include "translator.h"
@@ -83,6 +84,16 @@ int main(int argc, char *argv[]) {
         return 2;
     }
 
+    // One window has the library. When it is already open, the file goes to
+    // it and this one leaves; an agent's look is its own and never joins in.
+    const QString opening = arguments.isEmpty() ? QString()
+        : QUrl::fromUserInput(arguments.first(), QDir::currentPath(), QUrl::AssumeLocalFile).toString();
+    const QByteArray activation = qgetenv("XDG_ACTIVATION_TOKEN");
+    OneWindow oneWindow(Backend::stateFile());
+    if (!qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT")
+        && (oneWindow.handOver(opening, activation) || (!oneWindow.listen() && oneWindow.handOver(opening, activation))))
+        return 0;
+
     // Matches the window to omaread.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
     // a run from build/, and needs qt6-svg's icon engine.
@@ -118,8 +129,22 @@ int main(int argc, char *argv[]) {
         ThemeFade::install(engine, window, &theme);
 
     // `omaread open book.epub` opens it, as the launcher does with a file.
-    if (!arguments.isEmpty())
-        backend.openUrl(QUrl::fromUserInput(arguments.first(), QDir::currentPath(), QUrl::AssumeLocalFile));
+    if (!opening.isEmpty())
+        backend.openUrl(QUrl(opening));
+    // A file from a second `omaread open` is opened here, and the window
+    // comes forward with the launcher's leave to take the keyboard.
+    QObject::connect(&oneWindow, &OneWindow::handed, &app, [&](const QString &file, const QByteArray &token) {
+        if (!file.isEmpty())
+            backend.openUrl(QUrl(file));
+        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+            if (!token.isEmpty())
+                qputenv("XDG_ACTIVATION_TOKEN", token);
+            if (window->visibility() == QWindow::Minimized || !window->isVisible())
+                window->showNormal();
+            window->raise();
+            window->requestActivate();
+        }
+    });
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

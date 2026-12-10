@@ -25,12 +25,14 @@
 #include <QGuiApplication>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QThread>
 
 #include <archive.h>
 #include <archive_entry.h>
 
 #include "backend.h"
 #include "book.h"
+#include "onewindow.h"
 #include "filepicker.h"
 #include "pageprovider.h"
 #include "stylesheet.h"
@@ -563,6 +565,40 @@ private slots:
         QVERIFY(book->plainText(0).contains("Cell."));
         for (const char *gone : {"example.com", "bgcolor", "Comic Sans", "color=\"red\""})
             QVERIFY2(!book->sections[0].contains(gone), gone);
+    }
+
+    void aSecondWindowHandsItsBookToTheFirst() {
+        // Two windows on one library would each write all of it and undo
+        // each other, so the second gives its file to the first and leaves.
+        QTemporaryDir dir;
+        const QString library = dir.filePath("library.json");
+        auto handOver = [library](const QString &file) {
+            bool taken = false;
+            QThread *asking = QThread::create([&] { taken = OneWindow(library).handOver(file, "token"); });
+            asking->start();
+            while (!asking->wait(10))
+                QCoreApplication::processEvents();
+            delete asking;
+            return taken;
+        };
+        // With no window there, nothing takes it, and this one opens.
+        QVERIFY(!handOver("file:///a.epub"));
+        OneWindow first(library);
+        QSignalSpy handed(&first, &OneWindow::handed);
+        QVERIFY(first.listen());
+        QVERIFY(handOver("file:///b with space.epub"));
+        QCOMPARE(handed.size(), 1);
+        QCOMPARE(handed[0][0].toString(), QString("file:///b with space.epub"));
+        QCOMPARE(handed[0][1].toByteArray(), QByteArray("token"));
+        // With no file, it only comes forward.
+        QVERIFY(handOver(QString()));
+        QCOMPARE(handed[1][0].toString(), QString());
+        // A second can't take the first's place, and another library is its own.
+        OneWindow second(library);
+        QVERIFY(!second.listen());
+        OneWindow other(dir.filePath("other/library.json"));
+        QVERIFY(other.listen());
+        QCOMPARE(handed.size(), 2);
     }
 
     void epubSaysWhenItIsCopyProtected() {
