@@ -76,7 +76,7 @@ struct PageLink {
 class Book {
 public:
     enum class Kind { Pdf, Epub, Comic, Markdown, Text };
-    enum class Error { None, Missing, Unreadable, Unsupported, Locked, WrongPassword, Empty };
+    enum class Error { None, Missing, Unreadable, Unsupported, Locked, WrongPassword, Empty, Protected };
 
     ~Book();
 
