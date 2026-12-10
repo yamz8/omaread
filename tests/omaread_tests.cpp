@@ -2677,6 +2677,18 @@ private slots:
         }
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!lookup->property("visible").toBool());
+        // After a kept highlight's bar, the bar for words newly chosen draws
+        // its colors without looking for a highlight that isn't there.
+        QVERIFY(backend.highlights().size() >= 1);
+        QMetaObject::invokeMethod(window, "showSelectionBar", Q_ARG(QVariant, 0));
+        QTRY_VERIFY(bar->property("visible").toBool());
+        QVERIFY(bar->property("editing").toBool());
+        QMetaObject::invokeMethod(bar, "close");
+        QTRY_VERIFY(!bar->property("visible").toBool());
+        QMetaObject::invokeMethod(window, "showSelectionBar", Q_ARG(QVariant, -1));
+        QTRY_VERIFY(bar->property("visible").toBool());
+        QVERIFY(!bar->property("editing").toBool());
+        QMetaObject::invokeMethod(bar, "close");
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 

@@ -2893,7 +2893,7 @@ ApplicationWindow {
                 delegate: Rectangle {
                     id: swatch
                     required property string modelData
-                    readonly property bool chosen: selectionBar.editing && selectionBar.highlight < backend.highlights.length
+                    readonly property bool chosen: selectionBar.editing && selectionBar.highlight >= 0 && selectionBar.highlight < backend.highlights.length
                                                    && backend.highlights[selectionBar.highlight].color === modelData
                     implicitWidth: 26
                     implicitHeight: 26
