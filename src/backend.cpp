@@ -570,8 +570,10 @@ void Backend::noteReading(double seconds, double fraction) {
     // says nothing about the reader's pace.
     if (words < 40 || seconds < 4 || seconds > 300)
         return;
+    // Nor does a screen turned faster than anyone reads: a page leafed past
+    // in ten seconds would otherwise take minutes off the time left.
     const double pace = words / seconds * 60;
-    if (pace < 60 || pace > 1200)
+    if (pace < 60 || pace > 700)
         return;
     // Moves a tenth of the way each screen, so one slow page doesn't swing it.
     m_wordsPerMinute = std::clamp(m_wordsPerMinute * 0.9 + pace * 0.1, 80.0, 900.0);

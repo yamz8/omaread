@@ -1109,6 +1109,9 @@ private slots:
             backend.noteReading(1, 0.2);
             backend.noteReading(1000, 0.2);
             QCOMPARE(backend.wordsPerMinute(), 250.0);
+            // So is a screen leafed past: about 200 words in 12 seconds is no one's reading.
+            backend.noteReading(12, 0.2);
+            QCOMPARE(backend.wordsPerMinute(), 250.0);
             backend.noteReading(30, 0.2);    // about 200 words in 30 seconds: 400 a minute
             QVERIFY(backend.wordsPerMinute() > 260 && backend.wordsPerMinute() < 270);
             backend.setProgressShows("book");
@@ -2500,6 +2503,41 @@ private slots:
         QTest::keyClick(window, Qt::Key_Left);
         QTRY_COMPARE(backend.section(), 0);
         QTRY_COMPARE(view->property("contentY").toDouble(), tops.last().toDouble());
+
+        // A search turns to the page its match is on, even when the match is in
+        // the page's first lines, and the page stays when Escape puts the bar away.
+        QString marked = "## One\n";
+        for (int i = 0; i < 120; ++i)
+            marked += QString("Mark%1 begins it. ").arg(i, 3, 10, QChar('0')) + QString("Words run on here. ").repeated(1 + i % 7) + "\n\n";
+        backend.openFile(writeText(files.filePath("marked.md"), marked.toUtf8()));
+        QTRY_COMPARE(backend.title(), QString("Marked"));
+        QTRY_VERIFY(backend.pageCount() > 5 && !backend.countingPages());
+        QTRY_COMPARE(window->property("pageTops").toList().size(), backend.pageCount());
+        const QVariantList markedTops = window->property("pageTops").toList();
+        const double third = markedTops[3].toDouble();
+        int from = 0;
+        QMetaObject::invokeMethod(prose, "positionAt", Q_RETURN_ARG(int, from), Q_ARG(qreal, 1.0), Q_ARG(qreal, third + 1));
+        QString words;
+        QMetaObject::invokeMethod(prose, "getText", Q_RETURN_ARG(QString, words), Q_ARG(int, 0), Q_ARG(int, prose->property("length").toInt()));
+        const int markAt = words.indexOf("Mark", from);
+        QVERIFY(markAt >= 0);
+        QRectF line;
+        QMetaObject::invokeMethod(prose, "positionToRectangle", Q_RETURN_ARG(QRectF, line), Q_ARG(int, markAt));
+        QVERIFY(line.y() >= third && line.y() < third + view->height() / 3);
+        auto *finder = item(window->contentItem(), "findField");
+        QTest::keyClick(window, Qt::Key_Slash);
+        QTRY_VERIFY(finder->hasActiveFocus());
+        typeInto(window, words.mid(markAt, 7).toLower());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.hitCount(), 1);
+        // With the bar open the pages are shorter: the match is on the one shown.
+        QTRY_VERIFY(view->property("contentY").toDouble() <= line.y()
+                    && line.y() < view->property("contentY").toDouble() + view->height());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(window->property("reading").toBool());
+        QTRY_COMPARE(view->property("contentY").toDouble(), third);
+        QTest::qWait(100);
+        QCOMPARE(view->property("contentY").toDouble(), third);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 

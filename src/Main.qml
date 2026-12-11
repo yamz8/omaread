@@ -863,7 +863,13 @@ ApplicationWindow {
         if (at < 0)
             return
         prose.select(at, at + backend.query.length)
-        reveal(prose.y + prose.positionToRectangle(at).y - view.height / 3)
+        turnToHit()
+    }
+    // The page of a flowing book that the current match is on.
+    function turnToHit() {
+        if (backend.paged || backend.hitOffset < 0 || backend.hitSection !== backend.section)
+            return
+        reveal(prose.y + prose.positionToRectangle(backend.hitOffset).y)
     }
     function resize(by) {
         if (backend.paged)
@@ -1108,6 +1114,8 @@ ApplicationWindow {
         finding = false
         prose.deselect()
         view.forceActiveFocus()
+        // Without the bar the pages are taller and split anew: the match stays in view.
+        Qt.callLater(turnToHit)
     }
     function forgetMatches() {
         backend.clearSearch()
