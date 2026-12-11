@@ -756,9 +756,12 @@ Flickable {
             // the window's shared out, and doesn't go quite as the books' size.
             readonly property real grownWide: drawn.span > 0 ? place.span / drawn.span : 1
             readonly property real grownTall: drawn.h > 0 ? place.h / drawn.h : 1
-            // Its lettering by one measure both ways, the taller's: letters
-            // made wider or narrower than they are don't read as the book's.
-            readonly property real lettersWide: grownWide > 0 ? grownTall / grownWide : 1
+            // Its lettering by one measure both ways, the lesser, so it
+            // stays on its spine: letters made wider or narrower than they
+            // are don't read as the book's.
+            readonly property real lettersBy: Math.min(grownWide, grownTall)
+            readonly property real lettersWide: grownWide > 0 ? lettersBy / grownWide : 1
+            readonly property real lettersTall: grownTall > 0 ? lettersBy / grownTall : 1
             // How wide its spine is, and how much larger or smaller than
             // usual it's drawn.
             readonly property real spineWidth: drawn.w
@@ -1047,7 +1050,7 @@ Flickable {
                         height: spine.usualWidth - 6
                         rotation: 90
                         scale: spine.lettered
-                        transform: Scale { origin.x: title.width / 2; xScale: slot.lettersWide }
+                        transform: Scale { origin.x: title.width / 2; origin.y: title.height / 2; xScale: slot.lettersWide; yScale: slot.lettersTall }
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         text: spine.titleText
@@ -1080,7 +1083,7 @@ Flickable {
                         height: spine.usualWidth - 6
                         rotation: 90
                         scale: spine.lettered
-                        transform: Scale { origin.x: byline.width / 2; xScale: slot.lettersWide }
+                        transform: Scale { origin.x: byline.width / 2; origin.y: byline.height / 2; xScale: slot.lettersWide; yScale: slot.lettersTall }
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         text: spine.surname.toUpperCase()
@@ -1161,6 +1164,11 @@ Flickable {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 pressAndHoldInterval: 300
                 onClicked: mouse => {
+                    // Not while the case grows or shrinks: the book under
+                    // the pointer then isn't the one that was clicked for,
+                    // as a double click's second finds.
+                    if (shelf.moving)
+                        return
                     shelf.currentIndex = slot.index
                     if (mouse.button === Qt.RightButton) {
                         const at = mapToItem(shelf, mouse.x, mouse.y)

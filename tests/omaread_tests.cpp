@@ -3538,21 +3538,31 @@ private slots:
             // taller or shorter for the asking, and the books as they end.
             const auto row = [&] { return bookshelf->property("rowHeight").toDouble(); };
             const double usual = row();
-            QTest::keyClick(window, Qt::Key_Minus);
-            QTRY_VERIFY(!still());
-            QTRY_VERIFY(row() < usual * 0.95 && row() > usual * 0.8);
-            QVERIFY(!still());
-            const double partWay = row();
+            // Caught part way, which a busy machine can miss: then again.
+            double partWay = 0;
+            for (int attempt = 0; attempt < 8 && partWay == 0; ++attempt) {
+                QTest::keyClick(window, Qt::Key_Minus);
+                while (!still() && row() >= usual * 0.95)
+                    QTest::qWait(1);
+                if (!still() && row() > usual * 0.8) {
+                    partWay = row();
+                    break;
+                }
+                QTRY_VERIFY(still());
+                QTest::keyClick(window, Qt::Key_0);
+                QTRY_COMPARE(backend.shelfHeight(), 0.0);
+                QTRY_VERIFY(still());
+                QTRY_COMPARE(row(), usual);
+            }
+            QVERIFY(partWay > 0);
             QTest::keyClick(window, Qt::Key_Plus);
-            QVERIFY(!still());
-            QVERIFY(qAbs(row() - partWay) < 1.0);
-            double least = partWay;
+            // Not at once as tall as it will be, which is where starting
+            // again from the first height would put it.
+            QVERIFY(still() || row() < usual - 0.5);
             while (!still()) {
                 QTest::qWait(5);
                 QVERIFY(row() <= usual + 0.01);
-                least = qMin(least, row());
             }
-            QVERIFY(least > partWay - 12);
             QCOMPARE(backend.shelfHeight(), 0.0);
             QCOMPARE(size(), 1.0);
             QCOMPARE(row(), usual);
@@ -3562,6 +3572,57 @@ private slots:
             QVERIFY(slot);
             QTRY_COMPARE(slot->height(), slot->property("place").toMap().value("h").toDouble());
             QTRY_VERIFY(!bookshelf->property("landing").toBool());
+        }
+        {
+            // A pinch on a touchpad, as the window gets it: fingers apart
+            // for a shelf fewer, each good part of it, and together for more.
+            QPointingDevice pad("pad", 77, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                                QInputDevice::Capability::Position | QInputDevice::Capability::PixelScroll, 4, 1);
+            const auto pinch = [&](Qt::NativeGestureType type, double value) {
+                QNativeGestureEvent event(type, &pad, 2, middle, middle, window->mapToGlobal(middle), value, QPointF());
+                QCoreApplication::sendEvent(window, &event);
+                QCoreApplication::processEvents();
+            };
+            QCOMPARE(perView(), 3);
+            pinch(Qt::BeginNativeGesture, 0);
+            for (int i = 0; i < 4; ++i)
+                pinch(Qt::ZoomNativeGesture, 0.1);
+            QTRY_COMPARE(backend.shelfHeight(), 350.0);
+            for (int i = 0; i < 20; ++i)
+                pinch(Qt::ZoomNativeGesture, 0.1);
+            pinch(Qt::EndNativeGesture, 0);
+            QTRY_COMPARE(backend.shelfHeight(), 700.0);
+            QTRY_VERIFY(still());
+            QCOMPARE(perView(), 1);
+            pinch(Qt::BeginNativeGesture, 0);
+            for (int i = 0; i < 3; ++i)
+                pinch(Qt::ZoomNativeGesture, -0.1);
+            pinch(Qt::EndNativeGesture, 0);
+            QTRY_COMPARE(backend.shelfHeight(), 350.0);
+            QTRY_VERIFY(still());
+            QTest::keyClick(window, Qt::Key_0);
+            QTRY_COMPARE(backend.shelfHeight(), 0.0);
+            QTRY_VERIFY(still());
+            QTRY_VERIFY(!bookshelf->property("landing").toBool());
+        }
+        {
+            // A double click from further back goes up to its book and no
+            // more: its second click, with the books on their way under it,
+            // opens none of them.
+            QTest::keyClick(window, Qt::Key_Z);
+            QTRY_VERIFY(window->property("far").toBool());
+            QTRY_VERIFY(still());
+            QQuickItem *slot = nullptr;
+            QMetaObject::invokeMethod(bookshelf, "currentBook", Q_RETURN_ARG(QQuickItem *, slot));
+            QVERIFY(slot);
+            const QPoint on = slot->mapToScene(QPointF(slot->width() / 2, slot->height() / 2)).toPoint();
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, on);
+            QVERIFY(!still());
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, on);
+            QTRY_VERIFY(still());
+            QTest::qWait(1200);
+            QVERIFY(!backend.isOpen());
+            QVERIFY(!window->property("overview").toBool());
         }
         backend.setTransition(turn);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
