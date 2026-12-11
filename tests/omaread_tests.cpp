@@ -2891,6 +2891,86 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
+    void windowShowsAWidePageAlone() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.setTransition("none");
+        // A comic that opens on a title strip, far wider than its pages, and
+        // has a drawing across two pages further in.
+        QImage strip(1200, 290, QImage::Format_RGB32), across(1200, 830, QImage::Format_RGB32);
+        strip.fill(QColor("#2b4f86"));
+        across.fill(QColor("#3d7a5a"));
+        const QString path = files.filePath("strip.cbz");
+        QVERIFY(writeZip(path, {{"0.png", pngOf(strip)}, {"1.png", pngOf(panelPage())}, {"2.png", pngOf(panelPage())},
+                                {"3.png", pngOf(across)}, {"4.png", pngOf(panelPage())}, {"5.png", pngOf(panelPage())},
+                                {"6.png", pngOf(panelPage())}}));
+        backend.openFile(path);
+        QTRY_VERIFY(backend.isOpen());
+        QTRY_COMPARE(backend.sectionCount(), 7);
+        backend.setSpread(true);
+        const auto shown = [&] {
+            QList<int> pages;
+            for (const QVariant &page : window->property("shownPages").toList())
+                pages << page.toInt();
+            return pages;
+        };
+        // Two pages at a time, but for the wide ones, which stand alone: the
+        // pages between them still go in twos, and the last has no partner.
+        const QList<QList<int>> turns{{0}, {1, 2}, {3}, {4, 5}, {6}};
+        auto *where = item(window->contentItem(), "where");
+        QTRY_COMPARE(shown(), turns[0]);
+        QCOMPARE(where->property("place").toString(), QString("Page 1 of 7"));
+        // The strip, far shorter than the window, sits in its middle.
+        auto *spread = item(window->contentItem(), "spread");
+        auto *view = item(window->contentItem(), "view");
+        QVERIFY(spread && view);
+        QTRY_VERIFY(spread->height() > 48 && spread->height() < view->height() / 2);
+        QTRY_VERIFY(qAbs(spread->y() + spread->height() / 2 - view->height() / 2) < 1);
+        for (int i = 1; i < turns.size(); ++i) {
+            QTest::keyClick(window, Qt::Key_Right);
+            QTRY_COMPARE(shown(), turns[i]);
+        }
+        QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(shown(), turns.last());
+        // Back goes by the same pages.
+        for (int i = turns.size() - 2; i >= 0; --i) {
+            QTest::keyClick(window, Qt::Key_Left);
+            QTRY_COMPARE(shown(), turns[i]);
+        }
+        // So do the keys that go a page on and back whatever the scroll.
+        QTest::keyClick(window, Qt::Key_BracketRight);
+        QTRY_COMPARE(shown(), turns[1]);
+        QCOMPARE(where->property("place").toString(), QString("Pages 2\u20133 of 7"));
+        QTest::keyClick(window, Qt::Key_BracketRight);
+        QTest::keyClick(window, Qt::Key_BracketRight);
+        QTRY_COMPARE(shown(), turns[3]);
+        QTest::keyClick(window, Qt::Key_BracketLeft);
+        QTRY_COMPARE(shown(), turns[2]);
+        QTest::keyClick(window, Qt::Key_BracketLeft);
+        QTRY_COMPARE(shown(), turns[1]);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
     void windowTrimsAndZoomsPages() {
         QTemporaryDir dir, files;
         Translator translator(dir.path() + "/language");

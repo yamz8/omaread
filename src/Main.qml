@@ -157,7 +157,25 @@ ApplicationWindow {
     // What the notice's Undo does, when it has one: a book forgotten put back.
     property var undo: null
 
-    readonly property int step: backend.paged && backend.spread && !panelView ? 2 : 1
+    // The shape a paged book's pages mostly have, width over height.
+    readonly property real usualAspect: {
+        if (!backend.paged)
+            return 0
+        const shapes = backend.aspects.filter(a => a > 0).sort((a, b) => a - b)
+        return shapes.length > 0 ? shapes[Math.floor(shapes.length / 2)] : 0
+    }
+    // A page much wider than the others, a comic's title strip or a drawing
+    // across two pages, stands alone where pages are shown two at a time.
+    function standsAlone(page) { return usualAspect > 0 && fullAspect(page) > usualAspect * 1.5 }
+    // Whether a page is shown with the one after it.
+    function pairsWithNext(page) {
+        return backend.paged && backend.spread && !panelView && page >= 0 && page + 1 < backend.sectionCount
+            && !standsAlone(page) && !standsAlone(page + 1)
+    }
+    // How many pages a turn goes on by, and how many back: the pages before
+    // these may be two where these are one.
+    readonly property int step: pairsWithNext(backend.section) ? 2 : 1
+    readonly property int stepBack: pairsWithNext(backend.section - 2) ? 2 : 1
     // A paged book read right to left, as manga are: pages side by side and
     // page turns go the other way.
     readonly property bool bookRightToLeft: backend.paged && backend.rightToLeft
@@ -165,7 +183,7 @@ ApplicationWindow {
     // the book reads the other way.
     readonly property int turnSide: turnDirection * (bookRightToLeft ? -1 : 1)
     readonly property var shownPages: !backend.paged ? []
-        : backend.spread && !panelView && backend.section + 1 < backend.sectionCount ? [backend.section, backend.section + 1]
+        : step === 2 ? [backend.section, backend.section + 1]
         : [backend.section]
     readonly property string tint: backend.tintPages
         ? "/" + String(theme.background).slice(1, 7) + "/" + String(theme.foreground).slice(1, 7) : ""
@@ -272,8 +290,8 @@ ApplicationWindow {
         restoring = true
         zoom = z
         const ph = fitted * z, pw = ph * a
-        const rowX = Math.max(m, (view.width - pw) / 2)
-        const cx = rowX + (r.x + r.width / 2) * pw, cy = m + (r.y + r.height / 2) * ph
+        const rowX = Math.max(m, (view.width - pw) / 2), rowY = Math.max(m, (view.height - ph) / 2)
+        const cx = rowX + (r.x + r.width / 2) * pw, cy = rowY + (r.y + r.height / 2) * ph
         view.contentX = Math.max(0, Math.min(cx - view.width / 2, Math.max(0, pw + 2 * m - view.width)))
         view.contentY = Math.max(0, Math.min(cy - view.height / 2, Math.max(0, ph + 2 * m - view.height)))
         restoring = false
@@ -337,7 +355,7 @@ ApplicationWindow {
         }
         if (view.contentY <= 1) {
             if (backend.section > 0)
-                jump(Math.max(0, backend.section - step), 1)
+                jump(Math.max(0, backend.section - stepBack), 1)
         } else {
             turn(-1, () => view.contentY = Math.max(0, view.contentY - screenStep()))
         }
@@ -1256,7 +1274,7 @@ ApplicationWindow {
     Shortcut { sequences: ["Down"]; enabled: win.reading && !win.listKeys; onActivated: win.scroll(60) }
     Shortcut { sequences: ["Up"]; enabled: win.reading && !win.listKeys; onActivated: win.scroll(-60) }
     Shortcut { sequence: "]"; enabled: win.reading && backend.section + win.step < backend.sectionCount; onActivated: win.jump(backend.section + win.step, 0) }
-    Shortcut { sequence: "["; enabled: win.reading; onActivated: win.jump(Math.max(0, backend.section - win.step), 0) }
+    Shortcut { sequence: "["; enabled: win.reading; onActivated: win.jump(Math.max(0, backend.section - win.stepBack), 0) }
     Shortcut { sequence: "Home"; enabled: win.reading && !win.listKeys; onActivated: { win.markJump(); win.jump(0, 0) } }
     Shortcut { sequence: "End"; enabled: win.reading && !win.listKeys; onActivated: { win.markJump(); win.jump(backend.sectionCount - 1, 0) } }
     Shortcut { sequence: "B"; enabled: win.reading; onActivated: win.toggleBookmark() }
@@ -2365,7 +2383,8 @@ ApplicationWindow {
                                 layoutDirection: win.bookRightToLeft ? Qt.RightToLeft : Qt.LeftToRight
                                 visible: backend.paged
                                 x: Math.max(margin, (view.width - width) / 2)
-                                y: margin
+                                // A page shorter than the window, as a wide one is, sits in its middle.
+                                y: Math.max(margin, (view.height - height) / 2)
                                 spacing: 8
 
                                 Repeater {
