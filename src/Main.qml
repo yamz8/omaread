@@ -863,8 +863,12 @@ ApplicationWindow {
         if (at < 0)
             return
         prose.select(at, at + backend.query.length)
+        if (finding)
+            hitShownInBar = true
         turnToHit()
     }
+    // Whether a match was turned to while the find bar was last open.
+    property bool hitShownInBar: false
     // The page of a flowing book that the current match is on.
     function turnToHit() {
         if (backend.paged || backend.hitOffset < 0 || backend.hitSection !== backend.section)
@@ -1103,6 +1107,7 @@ ApplicationWindow {
         undo()
     }
     function startFinding() {
+        hitShownInBar = false
         finding = true
         findField.text = backend.query
         findField.selectAll()
@@ -1114,8 +1119,11 @@ ApplicationWindow {
         finding = false
         prose.deselect()
         view.forceActiveFocus()
-        // Without the bar the pages are taller and split anew: the match stays in view.
-        Qt.callLater(turnToHit)
+        // Without the bar the pages are taller and split anew: a match just
+        // turned to stays in view. One read on from keeps the reader's place.
+        if (hitShownInBar)
+            Qt.callLater(turnToHit)
+        hitShownInBar = false
     }
     function forgetMatches() {
         backend.clearSearch()
@@ -2317,8 +2325,21 @@ ApplicationWindow {
                                     last = activeScale
                                 }
                             }
-                            onContentYChanged: if (!win.restoring && contentHeight > height)
-                                backend.position = contentY / (contentHeight - height)
+                            // Where the view stood when the place was last taken from
+                            // it. As its size changes the view rounds itself to whole
+                            // pixels, which is not the reader moving: under the find
+                            // bar, where the pages split anew, that would make the
+                            // page shown there the place, and Escape return to the
+                            // page before the one being read.
+                            property real placedY: 0
+                            onContentYChanged: {
+                                if (win.restoring) {
+                                    placedY = contentY
+                                } else if (contentHeight > height && Math.abs(contentY - placedY) >= 1) {
+                                    placedY = contentY
+                                    backend.position = contentY / (contentHeight - height)
+                                }
+                            }
                             onContentHeightChanged: Qt.callLater(win.restore)
                             onHeightChanged: Qt.callLater(win.restore)
                             onWidthChanged: Qt.callLater(win.restore)

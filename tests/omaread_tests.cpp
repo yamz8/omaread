@@ -2538,6 +2538,20 @@ private slots:
         QTRY_COMPARE(view->property("contentY").toDouble(), third);
         QTest::qWait(100);
         QCOMPARE(view->property("contentY").toDouble(), third);
+        // Read on from the match, the bar opened and put away again leaves the
+        // reader's page alone: the match kept isn't gone back to.
+        QTest::keyClick(window, Qt::Key_Space);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(view->property("contentY").toDouble(), markedTops[5].toDouble());
+        QTest::keyClick(window, Qt::Key_Slash);
+        QTRY_VERIFY(finder->hasActiveFocus());
+        QTest::qWait(100);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(window->property("reading").toBool() && !finder->hasActiveFocus());
+        QTRY_COMPARE(view->property("contentY").toDouble(), markedTops[5].toDouble());
+        QTest::qWait(100);
+        QCOMPARE(view->property("contentY").toDouble(), markedTops[5].toDouble());
+        QCOMPARE(backend.hitCount(), 1);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
