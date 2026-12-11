@@ -526,10 +526,14 @@ ApplicationWindow {
     // On the bookshelf, a book is taken down and opened, unless pages are
     // set to change at once, when the book does too.
     // The library's menu, at the pointer: for the book at index, or, at -1,
-    // for the library alone.
+    // for the library alone. Beside the pointer, not under it, so nothing in
+    // it is chosen until the pointer goes there: to the pointer's left where
+    // the window ends before the menu would.
     function askMenu(index, item, x, y) {
         shelfMenu.book = index >= 0 ? win.shelf[index] || null : null
-        shelfMenu.popup(item, x, y)
+        const beside = 2
+        const fits = item.mapToItem(null, x, y).x + beside + shelfMenu.width <= win.width
+        shelfMenu.popup(item, fits ? x + beside : x - beside - shelfMenu.width, y)
     }
     // The shelves the bookcase shows at once: - a shelf more, + a shelf
     // fewer, down to one, 0 as many as stand in the window at the books'

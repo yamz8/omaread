@@ -3793,6 +3793,12 @@ private slots:
         QCOMPARE(bookshelf->property("currentIndex").toInt(), 3);
         QCOMPARE(menu->property("forBook").toBool(), true);
         QCOMPARE(bookshelf->property("peeking").toInt(), -1);
+        // It opens beside the pointer, not under it: nothing in it is chosen yet.
+        auto *menuItems = menu->property("contentItem").value<QQuickItem *>();
+        QVERIFY(menuItems);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(bookshelf->mapToScene(QPointF(menu->property("x").toDouble(), 0)).x() > centre(3).x());
+        QCOMPARE(menu->property("currentIndex").toInt(), -1);
         QObject *markFinished = nullptr;
         for (QObject *child : menu->findChildren<QObject *>())
             if (child->inherits("QQuickMenuItem") && child->property("text").toString() == "Mark as finished")
@@ -3814,6 +3820,9 @@ private slots:
         QTest::mouseClick(window, Qt::RightButton, {}, wall);
         QTRY_VERIFY(menu->property("visible").toBool());
         QCOMPARE(menu->property("forBook").toBool(), false);
+        // With no room to the pointer's right, it opens to its left.
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(menuItems->mapToScene(QPointF(menuItems->width(), 0)).x() < wall.x());
         QMetaObject::invokeMethod(menu, "close");
         QTRY_VERIFY(!menu->property("visible").toBool());
 
