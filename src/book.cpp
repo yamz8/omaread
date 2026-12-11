@@ -639,6 +639,33 @@ QList<QRectF> Book::findPanels(const QImage &source, bool rightToLeft) {
         cut({0, 0, width, height}, 0);
         // Specks between panels aren't panels.
         found.removeIf([&](const Box &b) { return (b.right - b.left) * (b.bottom - b.top) < width * height / 60; });
+        // Nor are a title's words, standing on bare paper with room between
+        // them. A panel is filled with its drawing, or, where the drawing is
+        // mostly paper, framed: at least half of it inked, or of its sides.
+        auto panel = [&](const Box &b) {
+            const int wide = b.right - b.left, tall = b.bottom - b.top;
+            qint64 inked = 0;
+            for (int y = b.top; y < b.bottom; ++y)
+                for (int x = b.left; x < b.right; ++x)
+                    inked += ink(x, y);
+            if (inked * 2 >= qint64(wide) * tall)
+                return true;
+            // A frame's line is the most inked of the few just inside a side.
+            const int deep = std::min({std::max(2, height / 300), wide, tall});
+            auto side = [&](bool row, int from, int direction) {
+                int most = 0;
+                for (int i = 0; i < deep; ++i) {
+                    int count = 0;
+                    for (int j = row ? b.left : b.top; j < (row ? b.right : b.bottom); ++j)
+                        count += row ? ink(j, from + i * direction) : ink(from + i * direction, j);
+                    most = std::max(most, count);
+                }
+                return double(most) / (row ? wide : tall);
+            };
+            return side(true, b.top, 1) + side(true, b.bottom - 1, -1) + side(false, b.left, 1) + side(false, b.right - 1, -1) >= 2;
+        };
+        if (std::count_if(found.cbegin(), found.cend(), panel) < 2)
+            found.clear();
         return found;
     };
     // The gutters are usually the color the page's edge mostly is; where the

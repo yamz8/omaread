@@ -1447,6 +1447,42 @@ private slots:
         QVERIFY(!again.rightToLeft());
     }
 
+    void lettersAreNotTakenForPanels() {
+        // A title strip: two words in heavy letters on bare paper, far enough
+        // apart to be cut from each other. Neither is a panel, so the page has none.
+        QImage strip(3600, 900, QImage::Format_RGB32);
+        strip.fill(Qt::white);
+        QPainter painter(&strip);
+        painter.setPen(QPen(QColor("#2a1a10"), 50, Qt::SolidLine, Qt::RoundCap));
+        // Each word a row of joined letters: bowls, with stems that rise
+        // above them or hang below, as a title's hand-drawn letters do.
+        for (int word = 0; word < 2; ++word) {
+            for (int letter = 0; letter < 5; ++letter) {
+                const int x = 500 + word * 1600 + letter * 180;
+                painter.drawEllipse(x + 20, 400, 120, 130);
+                if (letter % 2 == 1)
+                    painter.drawLine(x, 250, x, 520);
+                else if (letter > 0)
+                    painter.drawLine(x, 400, x, 650);
+            }
+        }
+        painter.end();
+        QVERIFY(Book::findPanels(strip, false).isEmpty());
+
+        // Panels that are mostly paper, with only a line around them and a
+        // little drawn inside, are still panels: they are framed.
+        QImage page(600, 900, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        painter.begin(&page);
+        painter.setPen(QPen(Qt::black, 3));
+        for (int i = 0; i < 3; ++i) {
+            painter.drawRect(30, 30 + i * 285, 540, 255);
+            painter.drawEllipse(240, 110 + i * 285, 90, 90);
+        }
+        painter.end();
+        QCOMPARE(Book::findPanels(page, false).size(), 3);
+    }
+
     void comicPagesAreCutIntoPanels() {
         const QList<QRectF> panels = Book::findPanels(panelPage(), false);
         QCOMPARE(panels.size(), 3);
