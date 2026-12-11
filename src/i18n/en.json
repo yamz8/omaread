@@ -200,6 +200,14 @@
   "Colors": "Colors",
   "Shelf: how the spines look": "Shelf: how the spines look",
   "Spines: %1": "Spines: %1",
+  "Shelf: a shelf more in view or a shelf fewer, the usual, or every shelf": "Shelf: a shelf more in view or a shelf fewer, the usual, or every shelf",
+  "Shelves": "Shelves",
+  "%Ln shelves": {
+    "one": "%Ln shelf",
+    "other": "%Ln shelves"
+  },
+  "Every shelf": "Every shelf",
+  "Every shelf is in view": "Every shelf is in view",
   "Printed": "Printed",
   "Nothing you're reading just now.": "Nothing you're reading just now.",
   "Every book here has been started.": "Every book here has been started.",

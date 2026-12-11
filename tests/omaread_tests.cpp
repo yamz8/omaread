@@ -3324,6 +3324,249 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
+    void windowShelfShowsMoreOrFewerShelves() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        for (int i = 0; i < 120; ++i)
+            writeText(books.filePath(QString("book%1.md").arg(i, 3, 10, QChar('0'))),
+                      QString("# Book %1\nText.\n").arg(i, 3, 10, QChar('0')).toUtf8());
+        backend.setFolders({books.path()});
+        backend.setLibraryView("shelf");
+        backend.setLibrarySort("title");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(900, 700);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        auto *bookshelf = item(window->contentItem(), "bookshelf");
+        QTRY_COMPARE(bookshelf->property("count").toInt(), 120);
+        QTRY_VERIFY(bookshelf->property("lastRow").toInt() > 0);
+        // Each read for its title, so the shelf stands still: a hundred and
+        // twenty of them, which on a busy machine takes more than a moment.
+        QTRY_VERIFY_WITH_TIMEOUT(std::all_of(backend.library().cbegin(), backend.library().cend(), [](const QVariant &book) {
+            return book.toMap().value("title").toString().startsWith("Book ");
+        }), 15000);
+
+        // Where a book stands on the shelf, in the window.
+        const auto centre = [&](int index) {
+            const int was = bookshelf->property("currentIndex").toInt();
+            bookshelf->setProperty("currentIndex", index);
+            QQuickItem *slot = nullptr;
+            QMetaObject::invokeMethod(bookshelf, "currentBook", Q_RETURN_ARG(QQuickItem *, slot));
+            bookshelf->setProperty("currentIndex", was);
+            return slot ? slot->mapToScene(QPointF(slot->width() / 2, slot->height() / 2)).toPoint() : QPoint();
+        };
+
+        // Z steps back until every shelf is in view: the case drawn smaller,
+        // filling the window still, with nowhere left to scroll to.
+        // Its shelves fill the window exactly, however large they're drawn.
+        const auto filled = [&] {
+            return qAbs(bookshelf->width() - window->width()) < 0.01
+                && qAbs(bookshelf->property("perView").toInt() * bookshelf->property("rowHeight").toDouble() - window->height()) < 0.01;
+        };
+        const auto size = [&] { return bookshelf->property("unit").toDouble(); };
+        const QPointF middle(window->width() / 2.0, window->height() / 2.0);
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_VERIFY(window->property("overview").toBool());
+        QVERIFY(size() < 1);
+        QTRY_COMPARE(bookshelf->property("lastRow").toInt(), 0);
+        QVERIFY(filled());
+        // A book clicked there is chosen and gone up to, not opened: its
+        // shelf in view, the view resting on a board.
+        QTest::mouseClick(window, Qt::LeftButton, {}, centre(119));
+        QTRY_VERIFY(!window->property("overview").toBool());
+        QCOMPARE(size(), 1.0);
+        QVERIFY(filled());
+        QCOMPARE(bookshelf->property("currentIndex").toInt(), 119);
+        QTRY_VERIFY(bookshelf->property("contentY").toDouble() > 0);
+        const double shelves = bookshelf->property("contentY").toDouble() / bookshelf->property("rowHeight").toDouble();
+        QCOMPARE(shelves, double(qRound(shelves)));
+        QVERIFY(QRectF(0, 0, window->width(), window->height()).contains(centre(119)));
+        QVERIFY(!backend.isOpen());
+        // Escape comes back from it too, and Enter there as a click does.
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_VERIFY(window->property("overview").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("overview").toBool());
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_VERIFY(window->property("overview").toBool());
+        bookshelf->setProperty("currentIndex", 0);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!window->property("overview").toBool());
+        QTRY_COMPARE(bookshelf->property("contentY").toDouble(), 0.0);
+        QVERIFY(!backend.isOpen());
+        // The window resized from further back, the case fills it still,
+        // every shelf in view.
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_VERIFY(window->property("far").toBool());
+        for (const QSize &size : {QSize(1100, 620), QSize(760, 760), QSize(900, 700)}) {
+            window->resize(size);
+            QTRY_COMPARE(window->size(), size);
+            QTRY_VERIFY(filled());
+            QTRY_COMPARE(bookshelf->property("lastRow").toInt(), 0);
+        }
+        // A search that leaves books enough to see up close shows them so,
+        // and Enter opens the one found at once.
+        auto *search = item(window->contentItem(), "shelfSearch");
+        QTest::keyClick(window, Qt::Key_Slash);
+        QTRY_VERIFY(search->hasActiveFocus());
+        for (const QChar c : QString("Book 007"))
+            QTest::keyClick(window, c.toLatin1());
+        QTRY_COMPARE(bookshelf->property("count").toInt(), 1);
+        QVERIFY(!window->property("far").toBool());
+        QCOMPARE(size(), 1.0);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(backend.isOpen());
+        QCOMPARE(backend.property("path").toString(), books.filePath("book007.md"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!backend.isOpen());
+        QVERIFY(!window->property("overview").toBool());
+        bookshelf->setProperty("currentIndex", 0);
+        QMetaObject::invokeMethod(bookshelf, "showNow", Q_ARG(QVariant, 0));
+        QTRY_COMPARE(bookshelf->property("contentY").toDouble(), 0.0);
+
+        // - shows a shelf more at once, the case drawn smaller and filling
+        // the window still, until every shelf is in view; + a shelf fewer,
+        // down to one; 0 as many as stand there at the books' usual size.
+        // Kept, but for the usual, which goes by the window.
+        const auto perView = [&] { return bookshelf->property("perView").toInt(); };
+        QCOMPARE(perView(), 3);
+        QTest::keyClick(window, Qt::Key_Minus);
+        QCOMPARE(backend.shelfHeight(), 175.0);
+        QTRY_COMPARE(perView(), 4);
+        QVERIFY(size() < 1);
+        QVERIFY(filled());
+        QCOMPARE(window->property("toast").toString(), QString("4 shelves"));
+        QTRY_COMPARE(bookshelf->property("lastRow").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Minus);
+        QCOMPARE(backend.shelfHeight(), 175.0);
+        QCOMPARE(window->property("toast").toString(), QString("Every shelf is in view"));
+        QTest::keyClick(window, Qt::Key_Plus);
+        QCOMPARE(backend.shelfHeight(), 0.0);
+        QTRY_COMPARE(perView(), 3);
+        QCOMPARE(size(), 1.0);
+        for (int shelves : {2, 1}) {
+            QTest::keyClick(window, Qt::Key_Plus);
+            QCOMPARE(backend.shelfHeight(), 700.0 / shelves);
+            QTRY_COMPARE(perView(), shelves);
+            QVERIFY(size() > 1);
+            QVERIFY(filled());
+        }
+        QCOMPARE(window->property("toast").toString(), QString("1 shelf"));
+        QTest::keyClick(window, Qt::Key_Plus);
+        QCOMPARE(backend.shelfHeight(), 700.0);
+        // It's the books' size that's kept, not a count: a taller window
+        // shows a shelf more of books as large, and the same window the same.
+        QCOMPARE(perView(), 1);
+        window->resize(900, 1400);
+        QTRY_COMPARE(perView(), 2);
+        QVERIFY(filled());
+        QCOMPARE(backend.shelfHeight(), 700.0);
+        window->resize(900, 700);
+        QTRY_COMPARE(perView(), 1);
+        QTRY_VERIFY(filled());
+        // From one shelf, Z still shows them all, and goes back to the one.
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_VERIFY(window->property("far").toBool());
+        QTRY_COMPARE(bookshelf->property("lastRow").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_VERIFY(!window->property("far").toBool());
+        QTRY_COMPARE(perView(), 1);
+        QTest::keyClick(window, Qt::Key_0);
+        QCOMPARE(backend.shelfHeight(), 0.0);
+        QTRY_COMPARE(perView(), 3);
+        QCOMPARE(size(), 1.0);
+        QTRY_COMPARE(bookshelf->property("contentY").toDouble(), 0.0);
+
+        // With pages set to turn, the books go to their new places and sizes
+        // each on its own rather than all at once, and end where they would
+        // have. Ctrl and the wheel step it too.
+        const QString turn = backend.transition();
+        backend.setTransition("fade");
+        const auto still = [&] { return !bookshelf->property("moving").toBool(); };
+        QTest::keyClick(window, Qt::Key_Minus);
+        QTRY_COMPARE(backend.shelfHeight(), 175.0);
+        QVERIFY(!still());
+        QTRY_VERIFY_WITH_TIMEOUT(still(), 3000);
+        {
+            // Each book where its place says, at its size, once landed.
+            QQuickItem *slot = nullptr;
+            QMetaObject::invokeMethod(bookshelf, "currentBook", Q_RETURN_ARG(QQuickItem *, slot));
+            QVERIFY(slot);
+            const QVariantMap place = slot->property("place").toMap();
+            QTRY_COMPARE(slot->height(), slot->property("place").toMap().value("h").toDouble());
+            QCOMPARE(slot->width(), slot->property("place").toMap().value("span").toDouble());
+            QTRY_VERIFY(!bookshelf->property("landing").toBool());
+        }
+        QTRY_COMPARE(perView(), 4);
+        QVERIFY(filled());
+        QWheelEvent nearer(middle, window->mapToGlobal(middle), QPoint(), QPoint(0, 120), Qt::NoButton,
+                           Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &nearer);
+        QTRY_COMPARE(backend.shelfHeight(), 0.0);
+        QTRY_VERIFY(still());
+        QCOMPARE(size(), 1.0);
+        QCOMPARE(bookshelf->property("contentY").toDouble(), 0.0);
+        QTest::keyClick(window, Qt::Key_Z);
+        QTRY_VERIFY(window->property("far").toBool());
+        QTRY_VERIFY(still());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("overview").toBool());
+        QTRY_VERIFY(still());
+        QTRY_COMPARE(bookshelf->property("contentY").toDouble(), 0.0);
+        {
+            // Asked again part way, it goes on from where it is: a shelf no
+            // taller or shorter for the asking, and the books as they end.
+            const auto row = [&] { return bookshelf->property("rowHeight").toDouble(); };
+            const double usual = row();
+            QTest::keyClick(window, Qt::Key_Minus);
+            QTRY_VERIFY(!still());
+            QTRY_VERIFY(row() < usual * 0.95 && row() > usual * 0.8);
+            QVERIFY(!still());
+            const double partWay = row();
+            QTest::keyClick(window, Qt::Key_Plus);
+            QVERIFY(!still());
+            QVERIFY(qAbs(row() - partWay) < 1.0);
+            double least = partWay;
+            while (!still()) {
+                QTest::qWait(5);
+                QVERIFY(row() <= usual + 0.01);
+                least = qMin(least, row());
+            }
+            QVERIFY(least > partWay - 12);
+            QCOMPARE(backend.shelfHeight(), 0.0);
+            QCOMPARE(size(), 1.0);
+            QCOMPARE(row(), usual);
+            QTRY_COMPARE(bookshelf->property("contentY").toDouble(), 0.0);
+            QQuickItem *slot = nullptr;
+            QMetaObject::invokeMethod(bookshelf, "currentBook", Q_RETURN_ARG(QQuickItem *, slot));
+            QVERIFY(slot);
+            QTRY_COMPARE(slot->height(), slot->property("place").toMap().value("h").toDouble());
+            QTRY_VERIFY(!bookshelf->property("landing").toBool());
+        }
+        backend.setTransition(turn);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
     void windowShelfWorksByMouseAlone() {
         QTemporaryDir dir, books;
         Translator translator(dir.path() + "/language");

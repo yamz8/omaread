@@ -136,6 +136,7 @@ class Backend : public QObject {
     // the spine, the edge alone, a wash of its cover's colors, or cloth.
     Q_PROPERTY(QString spineStyle READ spineStyle WRITE setSpineStyle NOTIFY settingsChanged)
     Q_PROPERTY(QStringList spineStyles READ spineStyles CONSTANT)
+    Q_PROPERTY(double shelfHeight READ shelfHeight WRITE setShelfHeight NOTIFY settingsChanged)
     Q_PROPERTY(QString libraryFilter READ libraryFilter WRITE setLibraryFilter NOTIFY settingsChanged)
     Q_PROPERTY(QStringList libraryHidden READ libraryHidden WRITE setLibraryHidden NOTIFY settingsChanged)
     // How a flowing book's text is set, for every book: "serif" or "sans";
@@ -250,6 +251,11 @@ public:
     static QStringList spineStyles() { return {"printed", "cover", "wash", "cloth"}; }
     QString spineStyle() const { return m_spineStyle; }
     void setSpineStyle(const QString &style) { setChoice(&m_spineStyle, style, spineStyles()); }
+    // How tall a shelf is drawn, which is the books' size, or 0 for their
+    // usual size: kept so, not as a count of shelves, for a window of any
+    // size to show books as large, on as many shelves as that makes.
+    double shelfHeight() const { return m_shelfHeight; }
+    void setShelfHeight(double height);
     QString librarySort() const { return m_librarySort; }
     void setLibrarySort(const QString &sort) { setChoice(&m_librarySort, sort, {"recent", "title", "author", "progress"}); }
     QString libraryFilter() const { return m_libraryFilter; }
@@ -596,6 +602,7 @@ private:
     QString m_libraryView = "shelf", m_librarySort = "recent", m_libraryFilter = "all";
     QStringList m_libraryHidden;
     QString m_spineStyle = "printed";
+    double m_shelfHeight = 0;
     // Seconds read on each day, by "2026-11-24".
     QMap<QString, double> m_readingDays;
     void setChoice(QString *setting, const QString &value, const QStringList &choices);

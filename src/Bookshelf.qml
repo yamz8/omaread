@@ -35,6 +35,8 @@ Flickable {
     function currentBook(): Item { return count > 0 ? books.itemAt(Math.min(currentIndex, count - 1)) : null }
     // Double-clicked: the window opens it.
     signal activated()
+    // Ctrl and the wheel, or a pinch: a step nearer (-1) or further (1).
+    signal zoomAsked(int by)
     // Right-clicked, on a book or the wall between them (index -1): the
     // window shows its menu there, in the shelf's own coordinates.
     signal menuAsked(int index, real x, real y)
@@ -49,27 +51,33 @@ Flickable {
     // little shorter, each its own height.
     // How far a shelf's last book leans, with nothing to hold it up.
     readonly property real leanAngle: 7
-    readonly property int naturalBook: Math.round(Math.max(170, Math.min(250, width / 4.4)))
+    function naturalFor(w) { return Math.round(Math.max(170, Math.min(250, w / 4.4))) }
+    readonly property real naturalBook: naturalFor(across) * unit
     // As many shelves as fit the view at about that height, stretched or
     // pressed a little to fill it exactly.
-    readonly property int perView: fullBleed ? Math.max(1, Math.round(height / (naturalBook + 43))) : 0
-    readonly property real rowHeight: fullBleed && height > 0 ? height / perView
+    function perViewFor(w, h) { return Math.max(1, Math.round(h / (naturalFor(w) + 43))) }
+    readonly property int perView: fullBleed ? perViewFor(across, down) : 0
+    readonly property real rowHeight: fullBleed && height > 0 ? (moving ? rowAt(unit) : height / perView)
                                                               : headroom + naturalBook - setBack + surface + edge
-    readonly property int bookHeight: Math.max(120, Math.round(rowHeight - (headroom - setBack + surface + edge)))
+    function bookHeightFor(row) { return Math.max(120, Math.round(row - (22 - 5 + 14 + 12))) }
+    readonly property int tallest: bookHeightFor(rowHeight / unit)
+    readonly property real bookHeight: Math.max(Math.round(120 * unit), Math.round(rowHeight - (headroom - setBack + surface + edge)))
     // The bookcase: its sides, the room above the tallest book, a board's top
     // as seen from a little above, and its front edge.
-    readonly property int side: fullBleed ? 0 : 14
-    readonly property int headroom: 22
-    readonly property int surface: 14
-    readonly property int edge: 12
+    // Each is so many points at the books' usual size, and as much larger
+    // or smaller as the books are drawn.
+    readonly property real side: fullBleed ? 0 : 14 * unit
+    readonly property real headroom: Math.round(22 * unit)
+    readonly property real surface: Math.round(14 * unit)
+    readonly property real edge: Math.round(12 * unit)
     // The books stand this far back on the board's top.
-    readonly property int setBack: 5
+    readonly property real setBack: Math.round(5 * unit)
     // Where the first compartment starts, under the case's top board.
-    readonly property int caseTop: fullBleed ? 0 : 6 + edge
+    readonly property real caseTop: fullBleed ? 0 : 6 * unit + edge
     // Where a row's books stand.
     function floorOf(row) { return caseTop + row * rowHeight + headroom + bookHeight }
     // Books start a little in from the sides.
-    readonly property int inset: fullBleed ? 24 : side + 10
+    readonly property int inset: fullBleed ? 24 : 14 + 10
     // How far a book is turned from spine on (0) to cover on (90): as it
     // stands, and when held out.
     readonly property real resting: faceOut ? 70 : 0
@@ -111,25 +119,236 @@ Flickable {
         return lines <= 1 ? 22 : lines === 2 ? 32 : lines === 3 ? 44 : 56
     }
     // A series stands at one height, as a set is bound.
-    function heightOf(book) {
-        return Math.round(bookHeight * (0.8 + 0.2 * (hash(book.series || book.title || "") % 100) / 100))
+    function heightOf(book, tallest) {
+        return Math.round(tallest * (0.8 + 0.2 * (hash(book.series || book.title || "") % 100) / 100))
     }
 
-    // Where each book stands: packed along a row until it's full, then the next.
-    readonly property var layout: {
+    // The books packed along a row until it's full, then the next: for a
+    // case so wide, its tallest book so tall.
+    function pack(across, tallest) {
         const slots = []
         let x = inset, row = 0
         for (const book of model) {
-            const h = heightOf(book), w = spineWidth(book, h)
+            const h = heightOf(book, tallest), w = spineWidth(book, h)
             // The room it takes along the ledge, as it stands.
             const span = faceOut ? Math.ceil(shown(w, coverWidth(book, h), resting)) + 16 : w + 2
-            if (x + span > width - inset && x > inset) {
+            if (x + span > across - inset && x > inset) {
                 ++row
                 x = inset
             }
             slots.push({ x: x, row: row, w: w, h: h, span: span })
             x += span
         }
+        return { slots: slots, row: row }
+    }
+
+    // The books' size. A book, a board, a rule or a letter is so many
+    // points at the usual size, 1, and drawn as much larger or smaller as
+    // this: the case is laid out as one so much smaller or larger would be
+    // at the usual size, across by down, and each thing in it drawn to size
+    // where it then stands, sharp at any size. It follows how tall a shelf
+    // is asked to be, or, stepped back from, what shows every shelf.
+    property real unit: 1
+    readonly property real across: width / unit
+    readonly property real down: height / unit
+    // How tall a shelf is to stand, or 0 for the usual; and whether the
+    // case is stepped back from, to show them all.
+    property real shelfHeight: 0
+    property bool overview: false
+    // The shelves the view holds at the usual size, the most it shows at
+    // once, and how tall a shelf is with so many in view, as is kept.
+    readonly property int usualShelves: perViewFor(width, height)
+    readonly property int mostShelves: most(width, height)
+    function shelfHeightFor(shelves) { return shelves === usualShelves ? 0 : height / shelves }
+    readonly property real near: fullBleed ? unitFor(width, height, shelvesFor(width, height, shelfHeight)) : 1
+    readonly property real wanted: overview ? Math.min(near, fitUnit(width, height)) : near
+    // Stepped back from, and the books not all in view anyway, as when a
+    // search leaves a few.
+    readonly property bool far: overview && wanted < near
+    // Asked to be larger or smaller, the case grows or shrinks to it rather
+    // than changing at once, as a page does when it's zoomed: the books
+    // stay standing in their order, each growing where it stands, and as a
+    // shelf runs out of room its last book goes down to the next shelf's
+    // start, or comes back up as room is made. Not so when it's the window
+    // that changes, or when there are too many books to move well.
+    property bool moves: true
+    property bool moving: false
+    property real fromUnit: 1
+    property real toUnit: 1
+    property real fromRow: 0
+    property real toRow: 0
+    // The shelves it shows, or is on its way to showing, and whether the
+    // books fill no more than those: what a step more or fewer goes by,
+    // not by how many it happens to show part way there.
+    readonly property int shelves: moving ? perViewFor(width / toUnit, height / toUnit) : perView
+    readonly property bool allInView: moving
+        ? pack(width / toUnit, bookHeightFor(height / toUnit / shelves)).row + 1 + (footCovered ? 1 : 0) <= shelves
+        : layout.rows <= perView
+    // The shelf at the view's top stays there as the case changes under it.
+    property int heldRow: 0
+    property real askedHeight: 0
+    property bool askedOverview: false
+    property bool ready: false
+    onWantedChanged: {
+        const asked = ready && (shelfHeight !== askedHeight || overview !== askedOverview)
+        askedHeight = shelfHeight
+        askedOverview = overview
+        if (wanted === unit && !moving)
+            return
+        if (asked && moves && visible && height > 0 && count <= 250) {
+            glide.stop()
+            // From where it is, which is part way if it was already on its
+            // way: a shelf's height then is what it had come to.
+            const row = rowHeight
+            if (!moving) {
+                heldRow = Math.round(contentY / row)
+                movingLayout = restLayout
+            }
+            growth.stop()
+            lands.stop()
+            toRow = height / perViewFor(width / wanted, height / wanted)
+            fromUnit = unit
+            toUnit = wanted
+            fromRow = row
+            moving = true
+            growth.restart()
+            return
+        }
+        growth.stop()
+        moving = false
+        if (asked)
+            settling.restart()
+        unit = wanted
+        // The chosen book's shelf in view, where the books now stand.
+        if (asked)
+            Qt.callLater(() => showNow(currentIndex))
+    }
+    Component.onCompleted: { askedHeight = shelfHeight; askedOverview = overview; unit = wanted; ready = true }
+    // How far along it is, from the size it was to the size asked: by as
+    // much again each moment, as a thing coming nearer grows.
+    // The case's shelves: as many as the books and the view need, and while
+    // it grows or shrinks never fewer than it had, as each is made anew
+    // when their number changes, and that many times over is slow.
+    property int boards: 0
+    readonly property int rowsNeeded: layout.rows
+    onRowsNeededChanged: if (!moving || rowsNeeded > boards) boards = rowsNeeded
+
+    // The size is all that changes, a moment at a time, and the books are
+    // stood once for each: a shelf's height on the way goes by the size.
+    property real grown: 1
+    function rowAt(size) {
+        const whole = Math.log(toUnit / fromUnit)
+        return Math.abs(whole) < 0.0001 ? toRow : fromRow * Math.pow(toRow / fromRow, Math.log(size / fromUnit) / whole)
+    }
+    onGrownChanged: {
+        if (!moving)
+            return
+        unit = fromUnit * Math.pow(toUnit / fromUnit, grown)
+        movingLayout = stand()
+        contentY = Math.max(0, Math.min(heldRow * rowHeight, layout.used - height))
+    }
+    onMovingChanged: if (!moving) boards = rowsNeeded
+    // Once there, each book is laid out for the size it now is: a few at a
+    // time from the top, as all of them at once is a moment nothing moves.
+    property int landed: 0
+    readonly property bool landing: lands.running
+    FrameAnimation {
+        id: lands
+        onTriggered: {
+            shelf.landed += 24
+            if (shelf.landed >= shelf.count)
+                stop()
+        }
+    }
+    function land() { landed = 0; lands.restart() }
+    function drawnAsPlaced(index) { return !moving && (!lands.running || index < landed) }
+    NumberAnimation {
+        id: growth
+        target: shelf
+        property: "grown"
+        from: 0
+        to: 1
+        duration: 520
+        easing.type: Easing.InOutCubic
+        onFinished: {
+            shelf.land()
+            shelf.moving = false
+            shelf.unit = shelf.wanted
+            Qt.callLater(() => { shelf.scrollToRow(Math.round(shelf.contentY / shelf.rowHeight)); shelf.positionViewAtIndex(shelf.currentIndex) })
+        }
+    }
+
+    readonly property real nearest: 4
+    // The size that shows so many shelves in a view so large.
+    function unitFor(across, down, shelves) {
+        if (!(across > 0 && down > 0) || shelves < 1 || shelves === perViewFor(across, down))
+            return 1
+        // The books' usual size goes by the case's width, which goes by this.
+        let size = 1
+        for (let i = 0; i < 8; ++i)
+            size = down / (shelves * (naturalFor(across / size) + 43))
+        return Math.max(farthest, Math.min(nearest, size))
+    }
+    // The shelves a view so large shows, each about so tall, or, at 0, as
+    // many as stand in it at the books' usual size.
+    function shelvesFor(across, down, tall) {
+        return tall > 0 ? Math.max(1, Math.min(most(across, down), Math.round(down / tall))) : perViewFor(across, down)
+    }
+    // The most shelves it shows at once, drawn no smaller than its smallest.
+    function most(across, down) {
+        let shelves = 1
+        while (shelves < 12 && down / ((shelves + 1) * (naturalFor(across / farthest) + 43)) >= farthest)
+            ++shelves
+        return shelves
+    }
+    // Cached covers are 480 points tall: drawn large, a spine reads all of that.
+    readonly property real sharp: wanted > 1.2 ? 1.5 : 1
+
+    // Stepped back from, the case shows every shelf at once: how small it's
+    // drawn for that, in a view so large: more books to a shelf and more
+    // shelves, filling the view, rather than the same shelves shrunk to a
+    // strip down the middle. Never so small its books are specks: a library
+    // too large for that still scrolls, a shelf at a time.
+    readonly property real farthest: 0.3
+    function fitUnit(across, down) {
+        if (!(across > 0 && down > 0) || model.length === 0)
+            return 1
+        for (let i = 50; i > farthest * 50; --i) {
+            const size = i / 50
+            const shelves = perViewFor(across / size, down / size)
+            const rows = pack(across / size, bookHeightFor(down / size / shelves)).row + 1
+            if (rows + (footCovered ? 1 : 0) <= shelves)
+                return size
+        }
+        return farthest
+    }
+
+    // A book's place drawn to size: its edges each to a whole point, so
+    // neighbours meet as they did, and its spine with as much room either
+    // side. What it measures at the usual size is kept, for its lettering.
+    function toSize(slot) {
+        if (unit === 1)
+            return Object.assign(slot, { usualW: slot.w, usualH: slot.h, y: floorOf(slot.row) - slot.h })
+        const x = Math.round(slot.x * unit)
+        const span = Math.max(2, Math.round((slot.x + slot.span) * unit) - x)
+        const room = faceOut ? 0 : 2 * Math.round((slot.span - slot.w) * unit / 2)
+        const h = Math.round(slot.h * unit)
+        return { x: x, y: floorOf(slot.row) - h, row: slot.row, span: span, lean: slot.lean,
+                 w: faceOut ? slot.w * unit : Math.max(2, span - room), h: h,
+                 usualW: slot.w, usualH: slot.h }
+    }
+
+    // Where each book stands. At rest it follows whatever it goes by. While
+    // the case grows or shrinks it's worked out once for each size on the
+    // way, not once for each thing that changes with the size: that many
+    // times over, for every book, is too slow to move smoothly.
+    readonly property var layout: moving ? movingLayout : (restLayout || movingLayout)
+    readonly property var restLayout: moving ? null : stand()
+    property var movingLayout: null
+    function stand() {
+        // Stood at the usual size, in a case as much smaller or larger.
+        const packed = pack(across, tallest)
+        const slots = packed.slots, row = packed.row
         // Every full row spread to the far side, the room left over shared
         // between the books, as a shelf filled by hand is; the last row
         // stands as it falls, from the start.
@@ -139,7 +358,7 @@ Flickable {
             while (last + 1 < slots.length && slots[last + 1].row === slots[first].row)
                 ++last
             if (slots[first].row < row && last > first) {
-                const spare = (width - inset) - (slots[last].x + slots[last].span - gap)
+                const spare = (across - inset) - (slots[last].x + slots[last].span - gap)
                 for (let i = first; i <= last; ++i)
                     slots[i].x += Math.round(spare * (i - first) / (last - first))
             }
@@ -149,7 +368,8 @@ Flickable {
         // bookcase goes on below a window's edge; only the books scroll.
         const used = model.length > 0 ? row + 1 : 0
         if (fullBleed) {
-            const rows = Math.max(used + (footCovered ? 1 : 0), perView)
+            // As many as fill the view, of whatever height they are just now.
+            const rows = Math.max(used + (footCovered ? 1 : 0), moving ? Math.ceil(height / rowHeight - 0.001) : perView)
             // The last book of a shelf with room left leans on the one
             // before it, as a book does with nothing to hold it up: on its
             // foot's near corner, its head against its neighbour's, or its
@@ -160,17 +380,17 @@ Flickable {
                     const t = leanAngle * Math.PI / 180
                     const out = last.h * Math.cos(t) >= before.h ? before.h * Math.tan(t) : last.h * Math.sin(t)
                     const x = before.x + before.w + Math.round(out)
-                    if (x + 1 + last.w * Math.cos(t) + 4 <= width - inset) {
+                    if (x + 1 + last.w * Math.cos(t) + 4 <= across - inset) {
                         last.x = x
                         last.lean = leanAngle
                     }
                 }
             }
-            return { slots: slots, rows: rows, height: rows * rowHeight, used: rows * rowHeight }
+            return { slots: slots.map(toSize), rows: rows, height: rows * rowHeight, used: rows * rowHeight }
         }
         const rows = Math.max(used, Math.ceil((height - caseTop) / rowHeight), 1)
-        return { slots: slots, rows: rows, height: caseTop + rows * rowHeight + 6,
-                 used: Math.max(height, caseTop + used * rowHeight + 6) }
+        return { slots: slots.map(toSize), rows: rows, height: caseTop + rows * rowHeight + 6 * unit,
+                 used: Math.max(height, caseTop + used * rowHeight + 6 * unit) }
     }
 
     // The arrows: along the shelf, or to the book above or below.
@@ -278,10 +498,27 @@ Flickable {
         last: shelf.lastRow * shelf.rowHeight
         heading: shelf.scrollTarget()
         goTo: row => shelf.scrollToRow(row)
+        zoomBy: shelf.fullBleed ? by => shelf.zoomAsked(by) : null
+    }
+    // A pinch: a step for each good part of it, apart or together.
+    PinchHandler {
+        target: null
+        enabled: shelf.fullBleed
+        property real from: 1
+        onActiveChanged: from = 1
+        onActiveScaleChanged: {
+            if (activeScale / from > 1.3) {
+                shelf.zoomAsked(-1)
+                from = activeScale
+            } else if (activeScale / from < 0.77) {
+                shelf.zoomAsked(1)
+                from = activeScale
+            }
+        }
     }
     // A new size or fewer books: back onto a shelf.
-    onRowHeightChanged: if (fullBleed) Qt.callLater(() => scrollToRow(Math.round(contentY / rowHeight)))
-    onLastRowChanged: if (fullBleed && contentY > lastRow * rowHeight) Qt.callLater(() => scrollToRow(lastRow))
+    onRowHeightChanged: if (fullBleed && !moving) Qt.callLater(() => scrollToRow(Math.round(contentY / rowHeight)))
+    onLastRowChanged: if (fullBleed && !moving && contentY > lastRow * rowHeight) Qt.callLater(() => scrollToRow(lastRow))
 
     // The bookcase, in the theme's colors: a wall a shade below the page,
     // boards and sides in the panels' color.
@@ -301,7 +538,7 @@ Flickable {
         // Each compartment: its back wall, shaded under the board above and
         // beside the case's sides, then the board the books stand on.
         Repeater {
-            model: shelf.layout.rows
+            model: shelf.boards
             delegate: Item {
                 required property int index
                 y: shelf.caseTop + index * shelf.rowHeight
@@ -343,7 +580,7 @@ Flickable {
                     }
                     // Beside the sides.
                     Rectangle {
-                        width: 22
+                        width: 22 * shelf.unit
                         height: parent.height
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
@@ -353,7 +590,7 @@ Flickable {
                     }
                     Rectangle {
                         anchors.right: parent.right
-                        width: 22
+                        width: 22 * shelf.unit
                         height: parent.height
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
@@ -398,7 +635,7 @@ Flickable {
         // The top board, and the sides, the height of the case.
         Rectangle {
             visible: !shelf.fullBleed
-            y: 6
+            y: 6 * shelf.unit
             width: parent.width
             height: shelf.edge
             color: shelf.board
@@ -409,9 +646,9 @@ Flickable {
             delegate: Rectangle {
                 required property int index
                 x: index === 0 ? 0 : bookcase.width - width
-                y: 6
+                y: 6 * shelf.unit
                 width: shelf.side
-                height: bookcase.height - 6
+                height: bookcase.height - y
                 color: shelf.board
                 Rectangle {
                     x: index === 0 ? parent.width - 1 : 0
@@ -430,27 +667,34 @@ Flickable {
         model: shelf.count
         delegate: Item {
             required property int index
-            readonly property var place: shelf.layout.slots[index] || { x: 0, row: 0, w: 0, h: 0, span: 0 }
-            readonly property real shown: shelf.shown(place.w, shelf.coverWidth(shelf.model[index] || ({}), place.h), shelf.resting)
-            readonly property real start: place.x + Math.max(0, (place.span - shown) / 2)
-            x: win.rightToLeft ? shelf.width - start - shown : start
-            y: shelf.floorOf(place.row) - place.h
+            readonly property var place: shelf.layout.slots[index] || { x: 0, y: 0, row: 0, w: 0, h: 0, span: 0 }
+            // As its book's: drawn as it stood while the case grows or shrinks.
+            property var drawn: place
+            Binding on drawn { value: place; when: shelf.drawnAsPlaced(index); restoreMode: Binding.RestoreNone }
+            readonly property real grown: drawn.span > 0 ? place.span / drawn.span : 1
+            readonly property real grownTall: drawn.h > 0 ? place.h / drawn.h : 1
+            readonly property real shown: shelf.shown(drawn.w, shelf.coverWidth(shelf.model[index] || ({}), drawn.h), shelf.resting)
+            readonly property real start: place.x + Math.max(0, (drawn.span - shown) / 2) * grown
+            x: win.rightToLeft ? shelf.width - start - shown * grown : start
+            y: place.y + place.h - drawn.h
             width: shown
-            height: place.h
+            height: drawn.h
             visible: place.span > 0
-            opacity: shelf.settled
+            // Not while its book is on its way to another shelf.
+            readonly property Item book: shelf.moving ? books.itemAt(index) : null
+            opacity: book && book.hopping ? 0 : shelf.settled
             // Leaning as its book does, and standing as it stands up.
             property real lean: index === shelf.currentIndex || index === shelf.peeking ? 0 : place.lean || 0
             Behavior on lean { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-            transform: Rotation {
+            transform: [ Rotation {
                 origin.x: win.rightToLeft ? width : 0
                 origin.y: height
                 angle: win.rightToLeft ? lean : -lean
-            }
+            }, Scale { origin.y: height; xScale: grown; yScale: grownTall } ]
             Rectangle {
                 x: win.rightToLeft ? -width : parent.width
                 y: Math.round(parent.height * 0.06)
-                width: 12
+                width: 12 * shelf.unit
                 height: parent.height - y
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
@@ -459,11 +703,11 @@ Flickable {
                 }
             }
             Rectangle {
-                x: -3
-                y: parent.height - 3
-                width: parent.width + 6
-                height: 7
-                radius: 3
+                x: -3 * shelf.unit
+                y: parent.height + x
+                width: parent.width - 2 * x
+                height: 7 * shelf.unit
+                radius: 3 * shelf.unit
                 gradient: Gradient {
                     GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.45 * shelf.shade) }
                     GradientStop { position: 1; color: "transparent" }
@@ -493,15 +737,48 @@ Flickable {
             id: slot
             required property int index
             readonly property var modelData: shelf.model[index] || ({})
-            readonly property var place: shelf.layout.slots[index] || { x: 0, row: 0, w: 0, h: 0, span: 0 }
+            readonly property var place: shelf.layout.slots[index] || { x: 0, y: 0, row: 0, w: 0, h: 0, span: 0 }
             readonly property bool current: index === shelf.currentIndex
             // The cover, as tall as the book and its own shape.
-            readonly property real coverWidth: shelf.coverWidth(modelData, place.h)
+            readonly property real coverWidth: shelf.coverWidth(modelData, height)
 
+            // While the case grows or shrinks, a book is drawn as it stood,
+            // only larger or smaller, where it then stands: laying out all
+            // that's on it again for each size on the way, a shelf of them
+            // can't keep up. Once there, it's laid out for its new size.
+            property var drawn: place
+            Binding on drawn { value: slot.place; when: shelf.drawnAsPlaced(slot.index); restoreMode: Binding.RestoreNone }
             x: win.rightToLeft ? shelf.width - place.x - place.span : place.x
-            y: shelf.floorOf(place.row) - place.h
-            width: place.span
-            height: place.h
+            y: place.y + place.h - drawn.h + dy
+            width: drawn.span
+            height: drawn.h
+            // Its width and its height each by its own: a shelf's height is
+            // the window's shared out, and doesn't go quite as the books' size.
+            readonly property real grownWide: drawn.span > 0 ? place.span / drawn.span : 1
+            readonly property real grownTall: drawn.h > 0 ? place.h / drawn.h : 1
+            // Its lettering by one measure both ways, the taller's: letters
+            // made wider or narrower than they are don't read as the book's.
+            readonly property real lettersWide: grownWide > 0 ? grownTall / grownWide : 1
+            // How wide its spine is, and how much larger or smaller than
+            // usual it's drawn.
+            readonly property real spineWidth: drawn.w
+            readonly property real size: drawn.usualH > 0 ? height / drawn.usualH : shelf.unit
+            // As the case grows or shrinks it stands where it stood, unless
+            // its shelf has no more room for it, or the one above has room
+            // again: then it's on the other shelf, set down onto it from
+            // above or lifted to it from below, as text goes to the next
+            // line. Not flown there, across every book between.
+            property real dy: 0
+            property int seenRow: -1
+            readonly property bool hopping: hop.running
+            onPlaceChanged: {
+                if (shelf.moving && seenRow >= 0 && place.row !== seenRow) {
+                    dy = (place.row > seenRow ? -0.16 : 0.16) * place.h
+                    hop.restart()
+                }
+                seenRow = place.row
+            }
+            NumberAnimation { id: hop; target: slot; property: "dy"; to: 0; duration: 240; easing.type: Easing.OutCubic }
             readonly property bool held: index === shelf.peeking
             z: held ? 3 : current ? 2 : hover.containsMouse ? 1 : 0
             // Gone from the shelf while it's taken down and opened.
@@ -511,11 +788,11 @@ Flickable {
             // foot's corner nearest its neighbour, its click with it.
             property real lean: current || held ? 0 : place.lean || 0
             Behavior on lean { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-            transform: Rotation {
+            transform: [ Rotation {
                 origin.x: win.rightToLeft ? box.x + box.width : box.x
                 origin.y: slot.height
                 angle: win.rightToLeft ? slot.lean : -slot.lean
-            }
+            }, Scale { origin.y: slot.height; xScale: slot.grownWide; yScale: slot.grownTall } ]
 
             Accessible.role: Accessible.ListItem
             Accessible.name: win.bookDescription(modelData)
@@ -525,7 +802,7 @@ Flickable {
             // How far it's turned: as it stands, or held out to show its cover.
             property real angle: held ? shelf.turned : shelf.resting
             Behavior on angle { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-            readonly property real spineShown: place.w * Math.cos(angle * Math.PI / 180)
+            readonly property real spineShown: spineWidth * Math.cos(angle * Math.PI / 180)
             readonly property real coverShown: coverWidth * Math.sin(angle * Math.PI / 180)
 
             // Its cover, square to the reader, where it stands now and how far
@@ -533,9 +810,9 @@ Flickable {
             // Also the spine, for the book to be carried off with it, and how
             // thick it is for the cover's width.
             function coverPlace(target) {
-                const at = box.mapToItem(target, front.x, front.y, front.width, front.height)
+                const at = box.mapToItem(target, front.x, front.y, slot.coverWidth, slot.height)
                 return { rect: Qt.rect(at.x, at.y, at.width, at.height), angle: 90 - angle,
-                         spine: spine, spineRatio: spine.width / Math.max(1, front.width) }
+                         spine: spine, spineRatio: spine.width / Math.max(1, slot.coverWidth) }
             }
 
             // Spine and cover meet at the hinge, the corner nearest the eye;
@@ -543,10 +820,12 @@ Flickable {
             Item {
                 id: box
                 // Kept inside the case, at a row's ends.
-                x: Math.max(4 - slot.x, Math.min(shelf.width - 4 - slot.x - width, (slot.width - width) / 2))
+                x: Math.max(4 * shelf.unit - slot.x, Math.min(shelf.width - 4 * shelf.unit - slot.x - width, (slot.width - width) / 2))
                 // Held out, chosen, or under the pointer: lifted a little more for
                 // each, the chosen one well up from its row, which is its only mark.
-                y: slot.held ? -14 : slot.current ? -12 : hover.containsMouse ? -4 : 0
+                // Drawn small, the chosen one is lifted as far as its shelf has room.
+                y: -Math.round(slot.held ? 14 * shelf.unit : slot.current ? Math.min(shelf.headroom - 1, Math.max(12 * shelf.unit, 6))
+                                                                           : hover.containsMouse ? 4 * shelf.unit : 0)
                 Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                 width: slot.spineShown + slot.coverShown
                 height: slot.height
@@ -555,9 +834,14 @@ Flickable {
                 Rectangle {
                     id: spine
                     x: slot.spineShown - width
-                    width: slot.place.w
+                    width: slot.spineWidth
                     height: slot.height
-                    radius: Math.min(2, theme.radius)
+                    radius: Math.min(2, theme.radius) * shelf.unit
+                    // What it measures at the usual size: its lettering is
+                    // set for that, and drawn as much larger or smaller.
+                    readonly property real usualWidth: slot.drawn.usualW || width
+                    readonly property real usualHeight: slot.drawn.usualH || height
+                    readonly property real lettered: usualHeight > 0 ? height / usualHeight : shelf.unit
                     // Leaning, everything on it is drawn with softened edges:
                     // laid square to the screen's pixels and then turned, a rule
                     // or a picture's edge would come out in steps. Nothing on
@@ -611,12 +895,12 @@ Flickable {
                         fillMode: Image.PreserveAspectCrop
                         horizontalAlignment: Image.AlignLeft
                         verticalAlignment: Image.AlignTop
-                        sourceSize.height: 320
+                        sourceSize.height: 320 * shelf.sharp
                         // Only the strip the spine shows, as wide at that height
                         // as the spine is for its own, not the whole picture:
                         // in steps, so a window being resized doesn't read it
                         // again at every size.
-                        sourceClipRect: Qt.rect(0, 0, Math.ceil(width * 192 / height / 32 + 0.25) * 32, 192)
+                        sourceClipRect: Qt.rect(0, 0, Math.ceil(width * 192 / height / 32 + 0.25) * 32 * shelf.sharp, 192 * shelf.sharp)
                         asynchronous: true
                         cache: true
                         // Read again at a new size, the strip it had stays till
@@ -682,13 +966,14 @@ Flickable {
                             required property int index
                             readonly property int head: Math.round(spine.height * 0.07)
                             readonly property int foot: Math.round(spine.height * 0.93)
-                            y: index === 0 ? head : index === 1 ? head + 5 : index === 2 ? foot - 5 : foot
+                            readonly property int apart: Math.max(2, Math.round(5 * slot.size))
+                            y: index === 0 ? head : index === 1 ? head + apart : index === 2 ? foot - apart : foot
                             width: spine.width
                             // A touch over a point: on a screen scaled by a fraction,
                             // drawn large and shrunk by the compositor, a hairline
                             // falls between the screen's pixels and comes out thin
                             // on one book and full on the next; this one doesn't.
-                            height: shelf.rule
+                            height: Math.max(1, shelf.rule * slot.size)
                             antialiasing: spine.leaning
                             color: spine.paleArt ? Qt.rgba(0.12, 0.11, 0.1, 0.4)
                                  : spine.hasArt ? Qt.rgba(0.957, 0.945, 0.918, 0.45)
@@ -703,10 +988,11 @@ Flickable {
                             required property int index
                             readonly property bool thick: index === 0 || index === 3
                             readonly property int head: Math.round(spine.height * 0.07)
-                            readonly property int foot: Math.round(spine.height * 0.93) - 2
-                            y: index === 0 ? head : index === 1 ? head + 5 : index === 2 ? foot - 4 : foot
+                            readonly property int foot: Math.round(spine.height * 0.93) - Math.round(2 * slot.size)
+                            y: index === 0 ? head : index === 1 ? head + Math.max(2, Math.round(5 * slot.size))
+                             : index === 2 ? foot - Math.max(2, Math.round(4 * slot.size)) : foot
                             width: spine.width
-                            height: thick ? 2 : 1
+                            height: Math.max(1, Math.round((thick ? 2 : 1) * slot.size))
                             antialiasing: spine.leaning
                             color: Qt.rgba(spine.gilt.r, spine.gilt.g, spine.gilt.b, thick ? 0.75 : 0.6)
                         }
@@ -720,8 +1006,8 @@ Flickable {
                     readonly property int face: inSet ? 1 : shelf.hash((slot.modelData.title || "") + "·") % 3
                     readonly property string titleText: slot.modelData.title || ""
                     readonly property bool smallCaps: face === 2 && titleText.length <= 18
-                    readonly property int titleSize: Math.round(Math.max(10, Math.min(15, spine.width * 0.42)))
-                    readonly property int lines: spine.width >= 54 ? 4 : spine.width >= 42 ? 3 : spine.width >= 30 ? 2 : 1
+                    readonly property int titleSize: Math.round(Math.max(10, Math.min(15, spine.usualWidth * 0.42)))
+                    readonly property int lines: spine.usualWidth >= 54 ? 4 : spine.usualWidth >= 42 ? 3 : spine.usualWidth >= 30 ? 2 : 1
                     // The author's surname at the foot, as spines have it, where
                     // the title still goes at its full size beside it: never at
                     // the title's cost.
@@ -729,7 +1015,7 @@ Flickable {
                         const words = (slot.modelData.author || "").trim().split(/\s+/)
                         return words.length > 0 ? words[words.length - 1] : ""
                     }
-                    readonly property real length: spine.height * 0.74
+                    readonly property real length: spine.usualHeight * 0.74
                     TextMetrics {
                         id: titleWidth
                         font: title.font
@@ -745,8 +1031,8 @@ Flickable {
                     readonly property real authorLength: Math.ceil(authorWidth.advanceWidth) + 4
                     // Not on a series' volumes: standing together, a set says
                     // whose it is without each of them saying it again.
-                    readonly property bool withAuthor: !inSet && surname.length > 1 && spine.width >= 24
-                        && authorLength <= spine.height * 0.2
+                    readonly property bool withAuthor: !inSet && surname.length > 1 && spine.usualWidth >= 24
+                        && authorLength <= spine.usualHeight * 0.2
                         && titleWidth.advanceWidth <= (length - authorLength - 8) * (lines > 1 ? 1.7 : 1)
                     readonly property color ink: shelf.spineStyle === "cloth" ? spine.gilt : spine.paleArt ? "#1f1c18" : spine.hasArt ? "#f4f1ea" : theme.foreground
                     // The title, down the spine, between the bands: on one line
@@ -755,11 +1041,13 @@ Flickable {
                     Label {
                         id: title
                         anchors.centerIn: parent
-                        anchors.verticalCenterOffset: spine.withAuthor ? -(spine.authorLength + 8) / 2 : 0
+                        anchors.verticalCenterOffset: spine.withAuthor ? -(spine.authorLength + 8) / 2 * spine.lettered : 0
                         z: spine.flat ? 2 : 0
                         width: Math.round(spine.length - (spine.withAuthor ? spine.authorLength + 8 : 0))
-                        height: spine.width - 6
+                        height: spine.usualWidth - 6
                         rotation: 90
+                        scale: spine.lettered
+                        transform: Scale { origin.x: title.width / 2; xScale: slot.lettersWide }
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         text: spine.titleText
@@ -786,11 +1074,13 @@ Flickable {
                         id: byline
                         visible: spine.withAuthor
                         anchors.centerIn: parent
-                        anchors.verticalCenterOffset: spine.length / 2 - spine.authorLength / 2
+                        anchors.verticalCenterOffset: (spine.length / 2 - spine.authorLength / 2) * spine.lettered
                         z: spine.flat ? 2 : 0
                         width: spine.authorLength
-                        height: spine.width - 6
+                        height: spine.usualWidth - 6
                         rotation: 90
+                        scale: spine.lettered
+                        transform: Scale { origin.x: byline.width / 2; xScale: slot.lettersWide }
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         text: spine.surname.toUpperCase()
@@ -828,7 +1118,7 @@ Flickable {
                         visible: slot.modelData.finished === true
                         anchors.horizontalCenter: parent.horizontalCenter
                         y: Math.round(spine.height * 0.955) - height / 2
-                        width: Math.max(6, Math.round(spine.width * 0.22))
+                        width: Math.max(Math.min(6, spine.width - 2), Math.round(spine.width * 0.22))
                         height: width
                         radius: width / 2
                         color: theme.accent
@@ -839,10 +1129,13 @@ Flickable {
                 BookCover {
                     id: front
                     x: slot.spineShown
-                    width: slot.coverWidth
-                    height: slot.height
+                    // Its size only once it's turned into sight: edge on,
+                    // it needn't be laid out again whenever the book's is.
+                    width: visible ? slot.coverWidth : 96
+                    height: visible ? slot.height : 144
                     visible: slot.angle > 1
                     showsProgress: false
+                    unit: slot.size
                     book: slot.modelData
                     // Its picture only where it can be seen, or is about to be:
                     // the chosen book, one held out or under the pointer, and
@@ -890,7 +1183,7 @@ Flickable {
 
     // The board above shades the books' heads as it does the wall.
     Repeater {
-        model: shelf.fullBleed ? shelf.layout.rows : 0
+        model: shelf.fullBleed ? shelf.boards : 0
         delegate: Rectangle {
             required property int index
             z: 10

@@ -15,6 +15,9 @@ Item {
     property bool showsProgress: true
     // Whether its picture is loaded; a cover never seen needn't be.
     property bool active: true
+    // How much larger or smaller than usual it's drawn, on a shelf: its
+    // mark and the room about its title go by it.
+    property real unit: 1
 
     readonly property var hues: ["blue", "green", "magenta", "cyan", "red", "yellow"]
     // The same book gets the same color every time.
@@ -75,16 +78,21 @@ Item {
         }
         // No cover of its own: the title, set like a book's.
         Column {
+            id: lettering
             anchors.centerIn: parent
             width: parent.width - (cover.small ? 6 : 24)
-            spacing: 10
+            spacing: 10 * cover.unit
             visible: art.status !== Image.Ready
             Label {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: cover.small ? (cover.book.title || "?").charAt(0) : (cover.book.title || "")
                 font.family: "Noto Serif"
-                font.pixelSize: cover.small ? Math.round(board.height * 0.45) : Math.round(board.width / 9)
+                // Set for the cover's size only where it's read: setting it
+                // again at every size, behind a picture or on a cover not
+                // in sight, is slow when a shelf of them changes size.
+                font.pixelSize: !lettering.visible || !cover.visible ? 12
+                              : cover.small ? Math.round(board.height * 0.45) : Math.round(board.width / 9)
                 font.bold: true
                 wrapMode: Text.Wrap
                 maximumLineCount: 5
@@ -104,7 +112,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 text: cover.book.author || ""
                 font.family: "Noto Serif"
-                font.pixelSize: Math.round(board.width / 14)
+                font.pixelSize: !lettering.visible || !cover.visible ? 12 : Math.round(board.width / 14)
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -144,8 +152,8 @@ Item {
         visible: cover.book.finished === true
         anchors.top: board.top
         anchors.right: board.right
-        anchors.margins: cover.small ? 2 : 8
-        width: cover.small ? 14 : 26
+        anchors.margins: cover.small ? 2 : Math.round(8 * cover.unit)
+        width: cover.small ? 14 : Math.max(8, Math.round(26 * cover.unit))
         height: width
         radius: width / 2
         color: theme.accent

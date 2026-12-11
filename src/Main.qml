@@ -531,10 +531,50 @@ ApplicationWindow {
         shelfMenu.book = index >= 0 ? win.shelf[index] || null : null
         shelfMenu.popup(item, x, y)
     }
-    function openShelf() {
+    // The shelves the bookcase shows at once: - a shelf more, + a shelf
+    // fewer, down to one, 0 as many as stand in the window at the books'
+    // usual size; or any of them from the menu. Kept as how tall a shelf
+    // then is, which is to say as the books' size: a window made larger or
+    // smaller shows more shelves or fewer, of books as large.
+    function setShelves(shelves) {
+        overview = false
+        backend.shelfHeight = bookshelf.shelfHeightFor(shelves)
+        say(qsTr("%Ln shelves", "", shelves))
+    }
+    function stepShelves(by) {
+        const shelves = bookshelf.shelves + by
+        if (shelves < 1)
+            return
+        if (by > 0 && bookshelf.allInView)
+            say(qsTr("Every shelf is in view"))
+        else if (shelves <= bookshelf.mostShelves)
+            setShelves(shelves)
+    }
+    // The bookshelf stepped back from, every shelf in sight at once: Z, or
+    // the menu, and back to the chosen book's shelf by either, by Escape, or
+    // by choosing a book there. Not kept: the library opens as it was set.
+    property bool overview: false
+    readonly property bool far: shelfView === bookshelf && bookshelf.far
+    function toggleOverview() {
+        if (far) {
+            overview = false
+        } else if (bookshelf.fitUnit(bookshelf.width, bookshelf.height) < bookshelf.near) {
+            overview = true
+        } else {
+            overview = false
+            say(qsTr("Every shelf is in view"))
+        }
+    }
+    function leaveOverview() { overview = false }
+    function openShelf(fromAfar) {
         const book = shelfBook()
         if (!book || opening.running)
             return
+        // From further back, a book is first gone up to, unless asked for outright.
+        if (far && fromAfar !== true) {
+            leaveOverview()
+            return
+        }
         bookshelf.peeking = -1
         shelfSearch.text = ""
         searchOpen = false
@@ -1090,6 +1130,8 @@ ApplicationWindow {
             forgetMatches()
         else if (!backend.open && (searchOpen || shelfSearch.text !== ""))
             closeShelfFind()
+        else if (!backend.open && far)
+            leaveOverview()
         else if (win.visibility === Window.FullScreen)
             win.showNormal()
         else if (backend.open)
@@ -1133,6 +1175,9 @@ ApplicationWindow {
         // for it, a jump to a chapter's start landed as far down as the place left.
         function onBookChanged() {
             win.restoring = true; win.panelView = false; win.zoom = 1; win.finding = false; win.screenStarted = Date.now(); Qt.callLater(win.restore)
+            // A book opened some other way goes back to its shelf up close.
+            if (backend.open)
+                win.overview = false
             if (!backend.open) {
                 contents.close()
                 notebook.close()
@@ -1272,6 +1317,14 @@ ApplicationWindow {
     Shortcut { sequence: "S"; enabled: win.shelfKeys; onActivated: win.nextSort() }
     Shortcut { sequence: "V"; enabled: win.shelfKeys; onActivated: win.nextView() }
     Shortcut { sequence: "L"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.nextSpine() }
+    Shortcut { sequence: "Z"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.toggleOverview() }
+    Shortcut { sequence: "-"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.stepShelves(1) }
+    Shortcut { sequences: ["+", "="]; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.stepShelves(-1) }
+    Shortcut {
+        sequence: "0"
+        enabled: win.shelfKeys && win.shelfView === bookshelf
+        onActivated: win.setShelves(bookshelf.usualShelves)
+    }
     Shortcut { sequence: "Tab"; enabled: win.shelfKeys; onActivated: win.nextFilter(1) }
     Shortcut { sequences: ["Backtab", "Shift+Backtab", "Shift+Tab"]; enabled: win.shelfKeys; onActivated: win.nextFilter(-1) }
     Shortcut { sequence: "T"; enabled: win.shelfKeys && win.libraryTypes.length > 1; onActivated: win.nextType() }
@@ -1601,7 +1654,11 @@ ApplicationWindow {
                         Bookshelf {
                             id: bookshelf
                             objectName: "bookshelf"
+                            onZoomAsked: by => win.stepShelves(by)
                             anchors.fill: parent
+                            shelfHeight: backend.shelfHeight
+                            overview: win.overview
+                            moves: backend.transition !== "none"
                             visible: backend.libraryView === "shelf" || backend.libraryView === "display"
                             faceOut: backend.libraryView === "display"
                             fullBleed: true
@@ -1627,7 +1684,7 @@ ApplicationWindow {
                                 const spines = backend.libraryView === "shelf" || backend.libraryView === "display"
                                 for (let i = 0; i < count; ++i) {
                                     const item = itemAt(i)
-                                    if (item && item.subMenu === spinesMenu) {
+                                    if (item && (item.subMenu === spinesMenu || item.subMenu === shelvesMenu)) {
                                         item.visible = spines
                                         item.height = spines ? item.implicitHeight : 0
                                     }
@@ -1643,7 +1700,10 @@ ApplicationWindow {
                                 text: qsTr("Open")
                                 visible: shelfMenu.forBook
                                 height: visible ? implicitHeight : 0
-                                onTriggered: win.openShelf()
+                                // From further back, gone up to and then opened.
+                                onTriggered: {
+                                    win.openShelf(true)
+                                }
                             }
                             MenuItem {
                                 text: shelfMenu.book && shelfMenu.book.finished ? qsTr("Mark as not finished") : qsTr("Mark as finished")
@@ -1765,6 +1825,36 @@ ApplicationWindow {
                                             win.say(qsTr("Spines: %1").arg(win.spineName(modelData)))
                                         }
                                     }
+                                }
+                            }
+                            // How many shelves show at once, or all of them.
+                            Menu {
+                                id: shelvesMenu
+                                objectName: "shelvesMenu"
+                                title: qsTr("Shelves")
+                                background: Rectangle {
+                                    implicitWidth: 200
+                                    color: win.panel
+                                    border.color: win.edge
+                                    radius: theme.radius
+                                }
+                                Repeater {
+                                    model: bookshelf.mostShelves
+                                    delegate: MenuItem {
+                                        required property int index
+                                        text: qsTr("%Ln shelves", "", index + 1)
+                                        checkable: true
+                                        checked: !win.far && bookshelf.perView === index + 1
+                                        onTriggered: { win.setShelves(index + 1); checked = Qt.binding(() => !win.far && bookshelf.perView === index + 1) }
+                                    }
+                                }
+                                MenuSeparator {}
+                                MenuItem {
+                                    text: qsTr("Every shelf")
+                                    checkable: true
+                                    checked: win.far
+                                    // The check is the shelf's to say: one all in view stays as it is.
+                                    onTriggered: { win.toggleOverview(); checked = Qt.binding(() => win.far) }
                                 }
                             }
                             MenuSeparator {}

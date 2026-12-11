@@ -52,6 +52,7 @@ Popup {
             { keys: "S  Tab  /  V", action: qsTr("Library: the order, which books, search, and covers, a list or a shelf") },
             { keys: "T", action: qsTr("Library: books, comics or documents, when it holds more than one") },
             { keys: "L", action: qsTr("Shelf: how the spines look") },
+            { keys: "-  +  0  Z", action: qsTr("Shelf: a shelf more in view or a shelf fewer, the usual, or every shelf") },
             { keys: "M", action: qsTr("Library: mark a book finished, or not") },
             { keys: "Esc", action: qsTr("Back to the library") },
             { keys: "?  Q", action: qsTr("Show or hide the shortcuts; quit") } ] }

@@ -144,6 +144,7 @@ void Backend::readState() {
         m_libraryView = value;
     if (const QString value = state.value("spineStyle").toString(); spineStyles().contains(value))
         m_spineStyle = value;
+    setShelfHeight(state.value("shelfHeight").toDouble());
     if (const QString value = state.value("librarySort").toString(); QStringList{"recent", "title", "author", "progress"}.contains(value))
         m_librarySort = value;
     if (const QString value = state.value("libraryFilter").toString(); QStringList{"all", "reading", "unread", "finished"}.contains(value))
@@ -242,7 +243,7 @@ void Backend::save() {
                  days.insert(it.key(), std::round(it.value()));
              return days;
          }()}, {"librarySort", m_librarySort}, {"libraryFilter", m_libraryFilter},
-        {"libraryHidden", QJsonArray::fromStringList(m_libraryHidden)}, {"spineStyle", m_spineStyle},
+        {"libraryHidden", QJsonArray::fromStringList(m_libraryHidden)}, {"spineStyle", m_spineStyle}, {"shelfHeight", m_shelfHeight},
         {"books", books}};
     QDir().mkpath(QFileInfo(m_stateFile).path());
     // Atomic, so a crash mid-write never loses the whole library.
@@ -674,6 +675,15 @@ void Backend::setChoice(QString *setting, const QString &value, const QStringLis
     if (value == *setting || !choices.contains(value))
         return;
     *setting = value;
+    emit settingsChanged();
+    scheduleSave();
+}
+
+void Backend::setShelfHeight(double height) {
+    height = height > 0 ? std::clamp(height, 40.0, 8000.0) : 0;
+    if (height == m_shelfHeight)
+        return;
+    m_shelfHeight = height;
     emit settingsChanged();
     scheduleSave();
 }

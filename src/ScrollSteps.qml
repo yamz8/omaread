@@ -16,6 +16,10 @@ WheelHandler {
     // A view with its own glide (the bookshelf) gives both.
     property real heading: glide.running ? glide.to : view.contentY
     property var goTo: null
+    // With Ctrl held, a view that can be seen from nearer or further is
+    // told so instead: a step nearer (-1) or further (1).
+    property var zoomBy: null
+    property real zoomed: 0
 
     // A swipe's travel since its last row, in pixels, and the rows it has moved.
     property real gathered: 0
@@ -32,6 +36,18 @@ WheelHandler {
     onWheel: event => {
         // Taken here, so the view doesn't scroll freely with it too.
         event.accepted = true
+        if (zoomBy && (event.modifiers & Qt.ControlModifier)) {
+            const turned = event.phase === Qt.NoScrollPhase ? event.angleDelta.y
+                         : (event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 8) * 2
+            if (zoomed * turned < 0)
+                zoomed = 0
+            zoomed += turned
+            while (Math.abs(zoomed) >= 120) {
+                zoomBy(zoomed > 0 ? -1 : 1)
+                zoomed -= zoomed > 0 ? 120 : -120
+            }
+            return
+        }
         // A touchpad's swipe comes in phases; a wheel's notches come without.
         // A swipe's begin and end carry no movement, and a handler isn't told
         // of them, so a new swipe is known by the pause before it.
