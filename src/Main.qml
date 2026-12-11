@@ -3078,6 +3078,18 @@ ApplicationWindow {
             spacing: 6
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
+            // The window's keys stop at an open popup, and the words chosen
+            // go with it when it closes: H is here too, for the words the
+            // mouse just chose, in the color used last.
+            Shortcut {
+                sequence: "H"
+                enabled: selectionBar.opened && !selectionBar.editing
+                onActivated: {
+                    win.highlightSelection(win.lastHighlightColor)
+                    selectionBar.close()
+                    win.say(qsTr("Highlighted"))
+                }
+            }
             Repeater {
                 model: ["yellow", "green", "blue", "pink"]
                 delegate: Rectangle {

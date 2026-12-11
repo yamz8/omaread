@@ -2789,6 +2789,36 @@ private slots:
         QTRY_VERIFY(bar->property("visible").toBool());
         QVERIFY(!bar->property("editing").toBool());
         QMetaObject::invokeMethod(bar, "close");
+        QTRY_VERIFY(!bar->property("visible").toBool());
+        // Words chosen with the mouse bring the bar up, and H highlights them
+        // from there, as it does without the bar.
+        QTest::mouseMove(window, away);
+        QTRY_VERIFY(!note->property("visible").toBool());
+        const int marks = backend.highlights().size();
+        const int stairs = 27;
+        QString chosen;
+        QMetaObject::invokeMethod(prose, "getText", Q_RETURN_ARG(QString, chosen), Q_ARG(int, stairs), Q_ARG(int, stairs + 6));
+        QCOMPARE(chosen, QString("stairs"));
+        QRectF from, to;
+        QMetaObject::invokeMethod(prose, "positionToRectangle", Q_RETURN_ARG(QRectF, from), Q_ARG(int, stairs));
+        QMetaObject::invokeMethod(prose, "positionToRectangle", Q_RETURN_ARG(QRectF, to), Q_ARG(int, stairs + 6));
+        const QPoint first = prose->mapToScene(QPointF(from.left() + 1, from.center().y())).toPoint();
+        const QPoint last = prose->mapToScene(QPointF(to.left(), to.center().y())).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, {}, first);
+        for (int step = 1; step <= 6; ++step)
+            QTest::mouseMove(window, first + (last - first) * step / 6);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, last);
+        QTRY_VERIFY(bar->property("visible").toBool());
+        QCOMPARE(bar->property("highlight").toInt(), -1);
+        QCOMPARE(prose->property("selectedText").toString(), QString("stairs"));
+        QTest::keyClick(window, Qt::Key_H);
+        QTRY_COMPARE(backend.highlights().size(), marks + 1);
+        QTRY_VERIFY(!bar->property("visible").toBool());
+        QStringList kept;
+        for (const QVariant &mark : backend.highlights())
+            kept << mark.toMap().value("text").toString();
+        QVERIFY(kept.contains("stairs"));
+        QCOMPARE(prose->property("selectedText").toString(), QString());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
