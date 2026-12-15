@@ -28,7 +28,13 @@ Dialog {
         font.weight: Font.DemiBold
     }
     onOpened: { passwordField.text = ""; passwordField.forceActiveFocus() }
-    onAccepted: backend.unlock(passwordField.text)
+    // The password is never kept, not even in the field.
+    onClosed: passwordField.text = ""
+    onAccepted: {
+        const typed = passwordField.text
+        passwordField.text = ""
+        backend.unlock(typed)
+    }
     onRejected: backend.cancelPassword()
 
     ColumnLayout {

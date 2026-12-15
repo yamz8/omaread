@@ -249,13 +249,16 @@ ApplicationWindow {
     // window, then on to the next page's first panel. A page without panels
     // is shown whole.
     property bool panelView: false
+    // The book panel view and zoom belong to: reading direction also signals a
+    // changed book, and must not reset them.
+    property int trackedBook: -1
     property int panelIndex: 0
     property bool panelFromEnd: false
     readonly property var panels: {
         void backend.panelsFound
         return panelView && backend.paged ? backend.panelsOf(backend.section) : []
     }
-    onPanelsChanged: if (panelView) {
+    onPanelsChanged: if (panelView && backend.panelsReady(backend.section)) {
         if (panelFromEnd)
             panelIndex = Math.max(0, panels.length - 1)
         panelFromEnd = false
@@ -304,9 +307,14 @@ ApplicationWindow {
             return
         }
         if (panelView) {
-            panelIndex = 0
-            if (backend.section + 1 < backend.sectionCount)
-                jump(backend.section + 1, 0)
+            if (backend.section + 1 >= backend.sectionCount)
+                return
+            const next = backend.section + 1
+            turn(1, () => {
+                panelIndex = 0
+                backend.goTo(next, 0)
+                Qt.callLater(restore)
+            })
             return
         }
         // A flowing book turns a page at a time, as split into pages.
@@ -730,6 +738,12 @@ ApplicationWindow {
     function goBack() { if (backend.goBack()) Qt.callLater(restore) }
     function goForward() { if (backend.goForward()) Qt.callLater(restore) }
     function jump(section, position) {
+        const count = backend.sectionCount
+        const next = Math.max(0, Math.min(section, Math.max(0, count - 1)))
+        // [ on the first section, and ] on the last, must not rewind to its start.
+        if (next === backend.section && section !== backend.section)
+            return
+        section = next
         if (section === backend.section) {
             backend.goTo(section, position)
             Qt.callLater(restore)
@@ -845,8 +859,13 @@ ApplicationWindow {
             measurePages()
         view.contentY = backend.position * Math.max(0, view.contentHeight - view.height)
         // A flowing book shows a whole page, the one the place is on.
-        if (!backend.paged)
+        if (!backend.paged) {
             view.contentY = pageTops[pageIndexAt(view.contentY)]
+            // A last chapter that fits on one screen is read to its end, so
+            // the book can be marked finished.
+            if (backend.section === backend.sectionCount - 1 && view.contentHeight <= view.height)
+                backend.position = 1
+        }
         // Zoomed in on a page, the reader's place across it stays.
         view.contentX = backend.paged && zoom > 1 ? Math.max(0, Math.min(view.contentX, view.contentWidth - view.width))
                                                   : Math.max(0, (view.contentWidth - view.width) / 2)
@@ -1223,7 +1242,15 @@ ApplicationWindow {
         // view still scrolled for the old one isn't the reader moving: taken
         // for it, a jump to a chapter's start landed as far down as the place left.
         function onBookChanged() {
-            win.restoring = true; win.panelView = false; win.zoom = 1; win.finding = false; win.screenStarted = Date.now(); Qt.callLater(win.restore)
+            // Reading direction also emits this. Only a different book resets
+            // panel view and zoom.
+            if (backend.bookId !== win.trackedBook) {
+                win.trackedBook = backend.bookId
+                win.panelView = false
+                win.zoom = 1
+                win.finding = false
+            }
+            win.restoring = true; win.screenStarted = Date.now(); Qt.callLater(win.restore)
             // A book opened some other way goes back to its shelf up close.
             if (backend.open)
                 win.overview = false
@@ -1236,7 +1263,13 @@ ApplicationWindow {
                 notebook.close()
             }
         }
-        function onSectionChanged() { win.restoring = true; win.clearSelections(); Qt.callLater(win.restore) }
+        function onSectionChanged() {
+            if (win.panelView && !win.panelFromEnd)
+                win.panelIndex = 0
+            win.restoring = true
+            win.clearSelections()
+            Qt.callLater(win.restore)
+        }
         // New text, for a new section or a new text size: its layout moves the
         // view, which mustn't move the reader's place.
         // The end of the book: said once, as the library marks it finished.
@@ -2286,10 +2319,12 @@ ApplicationWindow {
                                 }
                             }
                             // The wheel and the touchpad turn a flowing book's pages: a
-                            // notch, or a swipe's worth, a page, and one turn per swipe.
+                            // notch, or a swipe's worth, a page, and one turn per swipe. So do
+                            // a PDF's or comic's pages fitted whole in the window, which have
+                            // nothing to scroll; and none turn under a footnote or settings.
                             WheelHandler {
                                 acceptedModifiers: Qt.NoModifier
-                                enabled: !backend.paged
+                                enabled: win.reading && (!backend.paged || view.contentHeight <= view.height + 2)
                                 target: null
                                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                                 property real gathered: 0
@@ -2347,6 +2382,9 @@ ApplicationWindow {
                                     placedY = contentY
                                     backend.position = contentY / (contentHeight - height)
                                     win.tellCharacter()
+                                } else if (contentHeight <= height && !backend.paged && backend.section === backend.sectionCount - 1) {
+                                    // A last chapter on one screen has nowhere to scroll: it's read.
+                                    backend.position = 1
                                 }
                             }
                             onContentHeightChanged: Qt.callLater(win.restore)
@@ -2384,7 +2422,8 @@ ApplicationWindow {
                                         tint: win.tint
                                         crop: win.crop(modelData)
                                         highlight: theme.accent
-                                        spotlight: win.panelView && win.panels.length > 0 && modelData === backend.section
+                                        spotlight: win.panelView && win.panelIndex >= 0 && win.panelIndex < win.panels.length
+                                                   && modelData === backend.section
                                                    ? Qt.rect(win.panels[win.panelIndex].x, win.panels[win.panelIndex].y,
                                                              win.panels[win.panelIndex].width, win.panels[win.panelIndex].height)
                                                    : Qt.rect(0, 0, 0, 0)

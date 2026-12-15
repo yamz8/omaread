@@ -93,7 +93,10 @@ Popup {
             DialogButton {
                 text: qsTr("Look up online")
                 onClicked: {
-                    Qt.openUrlExternally("https://en.wiktionary.org/wiki/" + encodeURIComponent(lookup.word.toLowerCase()))
+                    // The Wiktionary in the interface's language.
+                    const code = String(translator.language || "en").toLowerCase()
+                    const host = code === "zh-cn" || code === "zh-tw" ? "zh" : code === "pt-br" ? "pt" : code === "es-mx" ? "es" : code.split("-")[0]
+                    Qt.openUrlExternally("https://" + host + ".wiktionary.org/wiki/" + encodeURIComponent(lookup.word.toLocaleLowerCase(Qt.locale())))
                     lookup.close()
                 }
             }
