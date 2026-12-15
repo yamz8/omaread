@@ -85,6 +85,7 @@ PortalFileFilter documentFilter() {
             {1, QStringLiteral("application/x-cbt")},
             {1, QStringLiteral("text/plain")},
             {1, QStringLiteral("text/markdown")},
+            {1, QStringLiteral("text/x-markdown")},
             {0, QStringLiteral("*.pdf")},
             {0, QStringLiteral("*.epub")},
             {0, QStringLiteral("*.cbz")},

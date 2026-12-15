@@ -115,6 +115,16 @@ Backend::~Backend() {
         save();
 }
 
+bool Backend::sameFile(const QString &a, const QString &b) {
+    if (a == b)
+        return true;
+    const QFileInfo ia(a), ib(b);
+    if (ia.absoluteFilePath() == ib.absoluteFilePath())
+        return true;
+    const QString ca = ia.canonicalFilePath(), cb = ib.canonicalFilePath();
+    return !ca.isEmpty() && ca == cb;
+}
+
 void Backend::readState() {
     QFile file(m_stateFile);
     if (!file.open(QIODevice::ReadOnly))
@@ -173,6 +183,7 @@ void Backend::readState() {
                     book.value("finished").toBool(), qint64(book.value("finishedAt").toDouble()),
                     book.value("rightToLeft").toInt(-1),
                     qint64(book.value("added").toDouble()), book.value("hidden").toBool(),
+                    book.value("holdUnfinished").toBool(),
                     book.value("tone").toString(), book.value("toneOf").toString(),
                     book.value("series").toString(), book.value("seriesIndex").toDouble(),
                     book.value("seriesOf").toString(), qint64(book.value("length").toDouble()),
@@ -212,6 +223,7 @@ void Backend::save() {
                                  {"progress", entry.progress}, {"finished", entry.finished},
                                  {"added", double(entry.added)}, {"hidden", entry.hidden},
                                  {"rightToLeft", entry.rightToLeft}, {"finishedAt", double(entry.finishedAt)},
+                                 {"holdUnfinished", entry.holdUnfinished},
                                  {"tone", entry.tone}, {"toneOf", entry.toneOf}, {"edge", entry.edge},
                                  {"edgeSpread", entry.edgeSpread},
                                  {"series", entry.series}, {"seriesIndex", entry.seriesIndex},
@@ -934,10 +946,11 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     qint64 finishedAt = 0;
     int rightToLeft = -1;
     qint64 added = 0;
+    bool holdUnfinished = false;
     QString tone, toneOf;
     double edge = -1, edgeSpread = 0;
     const auto it = std::find_if(m_library.begin(), m_library.end(),
-                                 [&](const Entry &entry) { return entry.path == m_book->path; });
+                                 [&](const Entry &entry) { return sameFile(entry.path, m_book->path); });
     // Its length as the open book counts it.
     if (it != m_library.end()) {
         m_section = std::clamp(it->section, 0, m_book->sectionCount() - 1);
@@ -948,6 +961,8 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         finishedAt = it->finishedAt;
         rightToLeft = it->rightToLeft;
         added = it->added;
+        holdUnfinished = it->holdUnfinished;
+        m_book->path = it->path;
         tone = it->tone;
         toneOf = it->toneOf;
         edge = it->edge;
@@ -956,7 +971,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     }
     m_library.prepend(Entry{m_book->path, m_book->title, m_book->author, m_book->kindName(), m_section,
                             m_book->sectionCount(), m_position, QDateTime::currentMSecsSinceEpoch(), progress(),
-                            bookmarks, highlights, finished, finishedAt, rightToLeft, added, false, tone, toneOf,
+                            bookmarks, highlights, finished, finishedAt, rightToLeft, added, false, holdUnfinished, tone, toneOf,
                             // Its series as the book just read says, for this version of its file.
                             m_book->series, m_book->seriesIndex, fileStamp(m_book->path),
                             m_book->length(), fileStamp(m_book->path)});
@@ -966,10 +981,16 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     // archive; books in a watched folder stay whatever their age, and so
     // does one with highlights or bookmarks, which would go with it.
     int opened = 0;
-    for (qsizetype i = 0; i < m_library.size(); ++i)
-        if (m_library[i].opened > 0 && ++opened > maxOpened && m_library[i].added == 0
-            && m_library[i].highlights.isEmpty() && m_library[i].bookmarks.isEmpty())
+    for (qsizetype i = 0; i < m_library.size(); ++i) {
+        const Entry &entry = m_library[i];
+        if (entry.opened <= 0)
+            continue;
+        const bool watched = std::any_of(m_folders.cbegin(), m_folders.cend(), [&](const QString &folder) {
+            return entry.path.startsWith(QDir::cleanPath(folder) + '/');
+        });
+        if (++opened > maxOpened && entry.added == 0 && !watched && entry.highlights.isEmpty() && entry.bookmarks.isEmpty())
             m_library.removeAt(i--);
+    }
     saveCover(m_book);
     // Ready for a search before one is asked for; and, from the same text,
     // what each chapter named only by its number begins with, for the
@@ -1072,7 +1093,7 @@ void Backend::forgetPath(const QString &path) {
     });
     if (watched && QFileInfo::exists(path))
         *it = Entry{path, it->title, it->author, it->kind, 0, it->sections, 0, 0, -1, {}, {}, false, 0, -1, it->added, true,
-                    {}, {}, {}, 0, {}, 0, {}};
+                    false, {}, {}, {}, 0, {}, 0, {}};
     else
         m_library.erase(it);
     libraryEdited();
@@ -1100,6 +1121,7 @@ void Backend::setFinished(const QString &path, bool finished) {
         if (entry.path == path && entry.finished != finished) {
             entry.finished = finished;
             entry.finishedAt = finished ? QDateTime::currentMSecsSinceEpoch() : 0;
+            entry.holdUnfinished = !finished;
             emit statsChanged();
             libraryEdited();
             scheduleSave();
@@ -1460,7 +1482,7 @@ void Backend::scanFolders() {
         m_library << Entry{path, Book::titleFromFileName(path), {}, kind, 0, 0, 0, 0, -1, {}, {}, false, 0, -1,
                            info.birthTime().isValid() ? info.birthTime().toMSecsSinceEpoch()
                                                       : info.lastModified().toMSecsSinceEpoch(), false,
-                           {}, {}, {}, 0, {}, 0, {}};
+                           false, {}, {}, {}, 0, {}, 0, {}};
         changed = true;
     }
     const qsizetype before = m_library.size();
@@ -1794,8 +1816,11 @@ void Backend::goToHighlight(int index) {
         return;
     const Highlight mark = entry->highlights[index];
     markPlace();
-    goTo(mark.section, 0);
-    setTarget(mark.start);
+    // A PDF or comic mark is an area of the page, not a character offset.
+    const double position = m_book->paged() ? std::clamp(mark.area.y(), 0.0, 1.0) : 0;
+    goTo(mark.section, position);
+    if (!m_book->paged())
+        setTarget(mark.start);
 }
 
 void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &colors, const QVariantMap &inks,
@@ -2031,8 +2056,14 @@ void Backend::remember() {
     m_library.first().section = m_section;
     m_library.first().position = m_position;
     m_library.first().progress = progress();
-    // The end of the book's text: it's read.
-    if (!m_library.first().finished && m_library.first().progress >= 0.995) {
+    // The last page, or the last of a flowing book's text. A page fraction of
+    // 0.995 finished a long PDF with pages still unread.
+    const int count = sectionCount();
+    const bool atEnd = count > 0 && (paged() ? (m_spread ? m_section + 1 >= count - 1 : m_section >= count - 1)
+                                             : m_section >= count - 1 && m_position >= 0.995);
+    if (!atEnd)
+        m_library.first().holdUnfinished = false;
+    if (!m_library.first().finished && !m_library.first().holdUnfinished && atEnd) {
         m_library.first().finished = true;
         m_library.first().finishedAt = QDateTime::currentMSecsSinceEpoch();
         emit statsChanged();
@@ -2072,8 +2103,10 @@ void Backend::find(const QString &words) {
         emit searchChanged();
         // The first match from the reader's place on, or else from the start.
         int first = 0;
+        const int place = m_book && !m_book->paged() && m_position > 0 ? int(m_position * m_book->plainText(m_section).size()) : 0;
         for (int i = 0; i < m_hits.size(); ++i) {
-            if (m_hits[i].section >= m_section) {
+            const SearchHit &hit = m_hits[i];
+            if (hit.section > m_section || (hit.section == m_section && (hit.offset < 0 || hit.offset + 20 >= place))) {
                 first = i;
                 break;
             }

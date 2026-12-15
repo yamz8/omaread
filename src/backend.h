@@ -291,6 +291,8 @@ public:
     static QStringList columnWidths() { return {"narrow", "medium", "wide"}; }
 
     Q_INVOKABLE void openUrl(const QUrl &url);
+    // The same file, including when one path is a symlink to the other.
+    static bool sameFile(const QString &a, const QString &b);
     Q_INVOKABLE void openFile(const QString &path, const QString &password = {});
     Q_INVOKABLE void openRecent(int index);
     // Forgets a book by its path, as the library lists it.
@@ -472,6 +474,9 @@ private:
         qint64 added = 0;
         // Forgotten, though its file stays in a watched folder.
         bool hidden = false;
+        // The reader unmarked a finished book while still at its end. Stay
+        // unmarked until they leave the end and come back.
+        bool holdUnfinished = false;
         // The cover's own color, as "#rrggbb", and the cover file it was
         // taken from: a new cover has its color found again.
         QString tone, toneOf;

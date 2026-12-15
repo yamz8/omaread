@@ -3844,6 +3844,7 @@ ApplicationWindow {
                 Qt.callLater(win.restore)
             } else {
                 backend.goToHighlight(mark.index)
+                Qt.callLater(win.restore)
             }
             win.hintBack()
         }

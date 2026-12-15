@@ -1422,6 +1422,13 @@ private slots:
         // And can be marked otherwise.
         backend.setFinished(backend.library()[0].toMap().value("path").toString(), false);
         QVERIFY(!backend.library()[0].toMap().value("finished").toBool());
+        // Still at the end: a page turn must not mark it finished again.
+        backend.goTo(1, 1);
+        QVERIFY(!backend.library()[0].toMap().value("finished").toBool());
+        // Leave the end and come back, and it is finished once more.
+        backend.goTo(0, 0);
+        backend.goTo(1, 1);
+        QVERIFY(backend.library()[0].toMap().value("finished").toBool());
     }
 
     void backendKeepsHighlightsAndNotes() {
@@ -1501,6 +1508,11 @@ private slots:
         Run run = omaread({"highlights", path});
         QCOMPARE(run.code, 0);
         QVERIFY(QString::fromUtf8(run.out).contains("> The keeper\n\nA lighthouse keeper.\n"));
+        const QString link = files.filePath("quoted-link.md");
+        QVERIFY(QFile::link(path, link));
+        run = omaread({"highlights", link});
+        QCOMPARE(run.code, 0);
+        QVERIFY(QString::fromUtf8(run.out).contains("A lighthouse keeper."));
         run = omaread({"highlights", path, "--json"});
         const QJsonObject json = QJsonDocument::fromJson(run.out).object();
         QCOMPARE(json.value("highlights").toArray().size(), 1);
