@@ -156,7 +156,9 @@ class Backend : public QObject {
     // How a flowing book's text is set, for every book: "serif" or "sans";
     // "compact", "normal" or "relaxed" lines; a "narrow", "medium" or "wide"
     // column; and ragged or justified lines.
+    // The typeface may also be the family name of any font installed.
     Q_PROPERTY(QString typeface READ typeface WRITE setTypeface NOTIFY settingsChanged)
+    Q_PROPERTY(QString typefaceFamily READ typefaceFamily NOTIFY settingsChanged)
     Q_PROPERTY(QString lineSpacing READ lineSpacing WRITE setLineSpacing NOTIFY settingsChanged)
     Q_PROPERTY(QString columnWidth READ columnWidth WRITE setColumnWidth NOTIFY settingsChanged)
     Q_PROPERTY(bool justify READ justify WRITE setJustify NOTIFY settingsChanged)
@@ -295,6 +297,10 @@ public:
     void setLibraryHidden(const QStringList &hidden);
     QString typeface() const { return m_typeface; }
     void setTypeface(const QString &typeface);
+    // The font family the typeface stands for.
+    QString typefaceFamily() const;
+    // The families installed that a book can be set in, by name.
+    Q_INVOKABLE QStringList fontFamilies() const;
     QString lineSpacing() const { return m_lineSpacing; }
     void setLineSpacing(const QString &spacing);
     QString columnWidth() const { return m_columnWidth; }
@@ -302,6 +308,7 @@ public:
     bool justify() const { return m_justify; }
     void setJustify(bool justify);
     static QStringList typefaces() { return {"serif", "sans"}; }
+    static bool isTypeface(const QString &value);
     static QStringList lineSpacings() { return {"compact", "normal", "relaxed"}; }
     static QStringList columnWidths() { return {"narrow", "medium", "wide"}; }
 

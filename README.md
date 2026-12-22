@@ -18,7 +18,7 @@ If you're writing a note, the new book waits until you keep the note with `Ctrl+
 
 ![Omaread reading The Brothers Karamazov, with three passages highlighted](docs/screenshot.png)
 
-An EPUB is set the way the book itself sets it, from its own stylesheet: first-line indents, small capitals, centered headings, scene breaks, epigraphs, and the indented lines of poems. Its colors and typeface are left out, so every book follows the theme and your reading settings: `S` chooses serif or sans, the text size, line spacing, column width, and ragged or justified lines. Title pages drawn in black ink take the theme's text color.
+An EPUB is set the way the book itself sets it, from its own stylesheet: first-line indents, small capitals, centered headings, scene breaks, epigraphs, and the indented lines of poems. Its colors and typeface are left out, so every book follows the theme and your reading settings: `S` chooses serif, sans or any font installed, the text size, line spacing, column width, and ragged or justified lines. Title pages drawn in black ink take the theme's text color.
 
 A book is read in pages, as in Kindle: each holds the whole lines that fit between the same margins, and the next begins with the line that didn't. `Space`, the arrow keys, a notch of the mouse wheel or a swipe on the touchpad turns exactly one page, and back from a chapter's first page is the last page of the one before; `A`, or Page turn in the reading settings, chooses how pages turn; as on a Kindle, they change at once until one is picked. A footnote opens in a card at its number when the number is chosen, or while the pointer rests on it, so reading never leaves the line.
 

@@ -2566,9 +2566,7 @@ ApplicationWindow {
                                 activeFocusOnPress: false
                                 wrapMode: TextEdit.Wrap
                                 font.pixelSize: win.readingSize
-                                // Noto Serif comes with Omarchy; elsewhere fontconfig finds the
-                                // nearest. The sans is the desktop's own.
-                                font.family: backend.typeface === "serif" ? "Noto Serif" : "Noto Sans"
+                                font.family: backend.typefaceFamily
                                 color: theme.foreground
                                 selectionColor: win.proseAgain ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.996) : theme.accent
                                 selectedTextColor: theme.accentForeground

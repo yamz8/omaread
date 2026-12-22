@@ -9,6 +9,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonArray>
@@ -146,7 +147,7 @@ bool Backend::readState() {
     m_spread = state.value("spread").toBool();
     if (const QString transition = state.value("transition").toString(); transitions().contains(transition))
         m_transition = transition;
-    if (const QString value = state.value("typeface").toString(); typefaces().contains(value))
+    if (const QString value = state.value("typeface").toString(); isTypeface(value))
         m_typeface = value;
     if (const QString value = state.value("lineSpacing").toString(); lineSpacings().contains(value))
         m_lineSpacing = value;
@@ -791,8 +792,31 @@ void Backend::setLibraryHidden(const QStringList &hidden) {
     scheduleSave();
 }
 
+bool Backend::isTypeface(const QString &value) {
+    return typefaces().contains(value) || (!value.isEmpty() && QFontDatabase::hasFamily(value));
+}
+
+QString Backend::typefaceFamily() const {
+    // Noto comes with Omarchy; elsewhere fontconfig finds the nearest.
+    return m_typeface == "serif" ? "Noto Serif" : m_typeface == "sans" ? "Noto Sans" : m_typeface;
+}
+
+QStringList Backend::fontFamilies() const {
+    QStringList families;
+    for (const QString &family : QFontDatabase::families()) {
+        // Not the bitmap fonts, which don't scale, nor those of symbols alone.
+        if (QFontDatabase::isPrivateFamily(family) || !QFontDatabase::isSmoothlyScalable(family))
+            continue;
+        const auto systems = QFontDatabase::writingSystems(family);
+        if (std::any_of(systems.begin(), systems.end(), [](auto system) { return system != QFontDatabase::Symbol; }))
+            families << family;
+    }
+    families.sort(Qt::CaseInsensitive);
+    return families;
+}
+
 void Backend::setTypeface(const QString &typeface) {
-    if (typeface == m_typeface || !typefaces().contains(typeface))
+    if (typeface == m_typeface || !isTypeface(typeface))
         return;
     m_typeface = typeface;
     emit settingsChanged();

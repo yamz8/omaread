@@ -9,7 +9,7 @@ import QtQuick.Layouts
 Popup {
     id: settings
     // The page has the keys again, not whatever had them before.
-    onClosed: if (backend.open) win.giveKeysBack()
+    onClosed: { picking = false; if (backend.open) win.giveKeysBack() }
     objectName: "settings"
     // There and gone at once, as in Plain and Folio.
     enter: Transition {}
@@ -21,7 +21,8 @@ Popup {
     modal: false
     dim: false
     focus: true
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    // Among the fonts, Escape goes back to the settings instead.
+    closePolicy: picking ? Popup.CloseOnPressOutside : Popup.CloseOnEscape | Popup.CloseOnPressOutside
     padding: 16
     background: Rectangle {
         color: win.panel
@@ -32,7 +33,8 @@ Popup {
     property int row: 0
     readonly property var rows: [
         { key: "typeface", label: qsTr("Typeface"),
-          options: [{ value: "serif", label: qsTr("Serif") }, { value: "sans", label: qsTr("Sans") }] },
+          options: [{ value: "serif", label: qsTr("Serif") }, { value: "sans", label: qsTr("Sans") },
+                    { value: "other", label: otherFont ? backend.typeface : qsTr("Other…") }] },
         { key: "size", label: qsTr("Text size"),
           options: [{ value: -1, label: "A−" }, { value: 0, label: win.percent(backend.textScale / 1.5) }, { value: 1, label: "A+" }] },
         { key: "lineSpacing", label: qsTr("Line spacing"),
@@ -46,10 +48,56 @@ Popup {
         { key: "transition", label: qsTr("Page turn"),
           options: backend.transitions.map(kind => ({ value: kind, label: win.transitionName(kind) })) }
     ]
-    function current(key) { return key === "size" ? 0 : backend[key] }
+    // Any font installed can set the book: the typeface is then its name.
+    readonly property bool otherFont: backend.typeface !== "serif" && backend.typeface !== "sans"
+    property bool picking: false
+    property var families: []
+    property string typefaceBefore
+    readonly property var found: {
+        const words = fontSearch.text.toLowerCase().split(" ").filter(w => w !== "")
+        return families.filter(f => words.every(w => f.toLowerCase().includes(w)))
+    }
+    function pickFont() {
+        families = backend.fontFamilies()
+        typefaceBefore = backend.typeface
+        fontSearch.text = ""
+        picking = true
+        fontSearch.forceActiveFocus()
+        fontList.currentIndex = Math.max(0, found.indexOf(backend.typefaceFamily))
+        fontList.positionViewAtIndex(fontList.currentIndex, ListView.Center)
+    }
+    // Each font moved to is tried on the page behind.
+    function tryFont(index) {
+        if (index < 0 || index >= found.length)
+            return
+        fontList.currentIndex = index
+        fontTrial.restart()
+    }
+    function keepFont(index) {
+        if (index < 0 || index >= found.length)
+            return
+        backend.typeface = found[index]
+        leaveFonts()
+    }
+    function leaveFonts() {
+        fontTrial.stop()
+        picking = false
+        fontSearch.focus = false
+        panel.forceActiveFocus()
+    }
+    // Setting a long chapter takes a moment, so a held arrow tries only the last.
+    Timer {
+        id: fontTrial
+        interval: 120
+        onTriggered: if (settings.found[fontList.currentIndex]) backend.typeface = settings.found[fontList.currentIndex]
+    }
+
+    function current(key) { return key === "size" ? 0 : key === "typeface" && otherFont ? "other" : backend[key] }
     function choose(key, value) {
         if (key === "size")
             win.resize(value)
+        else if (value === "other")
+            pickFont()
         else
             backend[key] = value
     }
@@ -63,15 +111,16 @@ Popup {
         choose(r.key, r.options[next].value)
     }
     // As it starts to appear, so the keys go to it during its opening animation.
-    onAboutToShow: { row = 0; panel.forceActiveFocus() }
+    onAboutToShow: { row = 0; picking = false; panel.forceActiveFocus() }
 
     FocusScope {
         id: panel
         implicitWidth: settingsColumn.implicitWidth
-        implicitHeight: settingsColumn.implicitHeight
+        implicitHeight: settings.picking ? fontColumn.implicitHeight : settingsColumn.implicitHeight
         anchors.fill: parent
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
+        Keys.enabled: !settings.picking
         Keys.onUpPressed: settings.row = Math.max(0, settings.row - 1)
         Keys.onDownPressed: settings.row = Math.min(settings.rows.length - 1, settings.row + 1)
         // Mirrored rows run the other way, so the arrow keys follow what's seen.
@@ -82,6 +131,7 @@ Popup {
 
         ColumnLayout {
             id: settingsColumn
+            visible: !settings.picking
             anchors.left: parent.left
             anchors.right: parent.right
             spacing: 4
@@ -133,7 +183,7 @@ Popup {
                                 Accessible.name: settingRow.modelData.label + ": " + choice.modelData.label
                                 Accessible.checked: chosen
                                 Accessible.onPressAction: if (!readout) settings.choose(settingRow.modelData.key, choice.modelData.value)
-                                implicitWidth: Math.max(Math.round(win.uiSize * 4.2), choiceLabel.implicitWidth + 24)
+                                implicitWidth: Math.max(Math.round(win.uiSize * 4.2), Math.min(Math.round(win.uiSize * 14), choiceLabel.implicitWidth + 24))
                                 implicitHeight: Math.round(win.uiSize * 2)
                                 radius: Math.min(4, theme.radius)
                                 color: chosen ? theme.accent : "transparent"
@@ -141,10 +191,12 @@ Popup {
                                 Label {
                                     id: choiceLabel
                                     anchors.centerIn: parent
+                                    width: Math.min(implicitWidth, choice.width - 16)
+                                    elide: Text.ElideRight
                                     text: choice.modelData.label
                                     color: choice.chosen ? theme.accentForeground : theme.foreground
-                                    font.family: settingRow.modelData.key === "typeface" && choice.modelData.value === "serif"
-                                                 ? "Noto Serif" : "Noto Sans"
+                                    font.family: settingRow.modelData.key === "typeface" && choice.modelData.value === "serif" ? "Noto Serif"
+                                               : choice.modelData.value === "other" && settings.otherFont ? backend.typefaceFamily : "Noto Sans"
                                 }
                                 MouseArea {
                                     anchors.fill: parent
@@ -165,6 +217,91 @@ Popup {
                 Layout.topMargin: 6
                 horizontalAlignment: Text.AlignHCenter
                 text: qsTr("↑ ↓ to choose  ·  ← → to change  ·  S to close")
+                color: win.panelMuted
+                font.pixelSize: Math.round(win.uiSize * 6 / 7)
+            }
+        }
+
+        // The fonts installed, each name in its own letters.
+        ColumnLayout {
+            id: fontColumn
+            visible: settings.picking
+            anchors.left: parent.left
+            anchors.right: parent.right
+            spacing: 6
+
+            FindField {
+                id: fontSearch
+                objectName: "fontSearch"
+                Layout.fillWidth: true
+                placeholder: qsTr("Search fonts")
+                onTextEdited: { fontTrial.stop(); fontList.currentIndex = 0; fontList.positionViewAtBeginning() }
+                Keys.onUpPressed: settings.tryFont(fontList.currentIndex - 1)
+                Keys.onDownPressed: settings.tryFont(fontList.currentIndex + 1)
+                Keys.onReturnPressed: settings.keepFont(fontList.currentIndex)
+                Keys.onEnterPressed: settings.keepFont(fontList.currentIndex)
+                Keys.onEscapePressed: { fontTrial.stop(); backend.typeface = settings.typefaceBefore; settings.leaveFonts() }
+                Keys.onPressed: event => {
+                    if (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown)
+                        return
+                    const to = fontList.currentIndex + (event.key === Qt.Key_PageDown ? 6 : -6)
+                    settings.tryFont(Math.max(0, Math.min(settings.found.length - 1, to)))
+                    event.accepted = true
+                }
+            }
+            ListView {
+                id: fontList
+                objectName: "fontList"
+                readonly property int rowHeight: Math.round(win.uiSize * 2.4)
+                Layout.fillWidth: true
+                // As tall however few are found, so the panel holds still.
+                Layout.preferredHeight: Math.min(rowHeight * 6, Math.round(win.height * 0.4))
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                highlightMoveDuration: 0
+                model: settings.found
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Rectangle {
+                    id: fontRow
+                    required property int index
+                    required property string modelData
+                    width: ListView.view.width
+                    height: fontList.rowHeight
+                    radius: Math.min(4, theme.radius)
+                    color: ListView.isCurrentItem ? theme.colors.selection : "transparent"
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: modelData
+                    Accessible.onPressAction: settings.keepFont(index)
+                    Label {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 16
+                        verticalAlignment: Text.AlignVCenter
+                        horizontalAlignment: Text.AlignLeft
+                        text: fontRow.modelData
+                        textFormat: Text.PlainText
+                        font.family: fontRow.modelData
+                        font.pixelSize: Math.round(win.uiSize * 1.15)
+                        color: theme.foreground
+                        elide: Text.ElideRight
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: settings.keepFont(fontRow.index)
+                    }
+                }
+                Label {
+                    anchors.centerIn: parent
+                    visible: settings.picking && settings.found.length === 0
+                    text: qsTr("No fonts match")
+                    color: win.panelMuted
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("↑ ↓ to try a font  ·  Enter to keep it  ·  Esc to go back")
                 color: win.panelMuted
                 font.pixelSize: Math.round(win.uiSize * 6 / 7)
             }

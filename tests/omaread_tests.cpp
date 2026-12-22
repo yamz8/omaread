@@ -1756,6 +1756,28 @@ private slots:
         QVERIFY(again.justify());
     }
 
+    void backendSetsTextInAnInstalledFont() {
+        QTemporaryDir state;
+        FakePicker picker;
+        QString family;
+        {
+            Backend backend(state.path(), &picker);
+            QCOMPARE(backend.typefaceFamily(), QString("Noto Serif"));
+            const QStringList families = backend.fontFamilies();
+            if (families.isEmpty())
+                QSKIP("no fonts installed");
+            family = families.last();
+            backend.setTypeface(family);
+            QCOMPARE(backend.typeface(), family);
+            QCOMPARE(backend.typefaceFamily(), family);
+            backend.setTypeface("No Such Font");
+            QCOMPARE(backend.typeface(), family);
+            backend.save();
+        }
+        Backend again(state.path(), &picker);
+        QCOMPARE(again.typeface(), family);
+    }
+
     void backendRemembersTheTypesHidden() {
         QTemporaryDir state;
         FakePicker picker;
@@ -2649,6 +2671,36 @@ private slots:
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(backend.typeface(), QString("sans"));
         QCOMPARE(backend.section(), 0);
+        // Past sans are the fonts installed: an arrow tries one on the page,
+        // Escape puts back the one before, and Enter keeps it.
+        const QStringList families = backend.fontFamilies();
+        if (families.size() > 2) {
+            QObject *fonts = window->findChild<QObject *>("settings");
+            QTest::keyClick(window, Qt::Key_Right);
+            QVERIFY(fonts->property("picking").toBool());
+            QCOMPARE(backend.typeface(), QString("sans"));
+            const bool atEnd = families.indexOf("Noto Sans") == families.size() - 1;
+            QTest::keyClick(window, atEnd ? Qt::Key_Up : Qt::Key_Down);
+            QTRY_VERIFY(backend.typeface() != "sans");
+            const QString tried = backend.typeface();
+            QCOMPARE(prose->property("font").value<QFont>().family(), tried);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QVERIFY(!fonts->property("picking").toBool());
+            QVERIFY(fonts->property("visible").toBool());
+            QCOMPARE(backend.typeface(), QString("sans"));
+            // Typing narrows the list; S is a letter there.
+            QTest::keyClick(window, Qt::Key_Right);
+            for (const QChar letter : tried)
+                QTest::keyClick(window, letter.toLatin1());
+            QVERIFY(fonts->property("visible").toBool());
+            const QString first = fonts->property("found").toStringList().value(0);
+            QVERIFY(first.contains(tried));
+            QTest::keyClick(window, Qt::Key_Return);
+            QCOMPARE(backend.typeface(), first);
+            QVERIFY(!fonts->property("picking").toBool());
+            QTest::keyClick(window, Qt::Key_Left);
+            QCOMPARE(backend.typeface(), QString("sans"));
+        }
         // Line spacing, the column, and justified lines, each two rows on.
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Down);

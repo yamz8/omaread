@@ -124,6 +124,7 @@
   "No books here yet.": "No books here yet.",
   "No books match “%1”.": "No books match “%1”.",
   "No dictionary is installed. sdcv with a StarDict dictionary, or dictd, gives definitions here.": "No dictionary is installed. sdcv with a StarDict dictionary, or dictd, gives definitions here.",
+  "No fonts match": "No fonts match",
   "No links on this page": "No links on this page",
   "No matches": "No matches",
   "Normal": "Normal",
@@ -144,6 +145,7 @@
   "Open a book or document": "Open a book or document",
   "Open or forget a book in the library": "Open or forget a book in the library",
   "Open…": "Open…",
+  "Other…": "Other…",
   "Page %1": "Page %1",
   "Page %1 of %2": "Page %1 of %2",
   "Page turn: %1": "Page turn: %1",
@@ -171,6 +173,7 @@
   "Remove the selected mark, or just the note in Notes": "Remove the selected mark, or just the note in Notes",
   "Restored": "Restored",
   "Sans": "Sans",
+  "Search fonts": "Search fonts",
   "Search titles and authors": "Search titles and authors",
   "Searching…": "Searching…",
   "Serif": "Serif",
@@ -245,5 +248,6 @@
   "/ Search   ·   V Change view   ·   ? Shortcuts": "/ Search   ·   V Change view   ·   ? Shortcuts",
   "↑ Previous   ·   ↓ Next   ·   Esc Close": "↑ Previous   ·   ↓ Next   ·   Esc Close",
   "Shelf: the first or last book": "Shelf: the first or last book",
-  "Shelf: a screen of shelves up or down": "Shelf: a screen of shelves up or down"
+  "Shelf: a screen of shelves up or down": "Shelf: a screen of shelves up or down",
+  "↑ ↓ to try a font  ·  Enter to keep it  ·  Esc to go back": "↑ ↓ to try a font  ·  Enter to keep it  ·  Esc to go back"
 }
