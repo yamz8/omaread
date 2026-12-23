@@ -35,6 +35,7 @@ constexpr double allSpeeds[] = {0.8, 0.9, 1.0, 1.1, 1.25, 1.5};
 constexpr int leadMs = 50;
 // How far ahead sound is made, in milliseconds of listening.
 constexpr int aheadMs = 30000;
+constexpr int soonMs = 6000;
 constexpr int soundsKept = 60;
 
 QJsonObject readJson(const QString &path) {
@@ -225,8 +226,6 @@ void Speaker::moveTo(int place, bool exactly) {
             piece = rest;
         }
     }
-    // The first words are wanted soon: a long sentence is begun with a short part of it.
-    openShort(at);
     goToPiece(at);
 }
 
@@ -241,7 +240,9 @@ void Speaker::openShort(int piece) {
 }
 
 void Speaker::goToPiece(int piece) {
-    dropRequest();
+    // The voice finishes a sound even when it's let go of, so one still wanted is kept.
+    if (!requestServes(piece))
+        dropRequest();
     m_finished = false;
     m_stale = false;
     m_held = -1;
@@ -525,6 +526,15 @@ QString Speaker::soundKey(int piece) const {
     return m_voice + '|' + QString::number(m_speed) + '|' + m_pieces[piece].say;
 }
 
+bool Speaker::requestServes(int piece) const {
+    if (!m_reply)
+        return false;
+    for (int i = std::max(0, piece); i < m_pieces.size(); ++i)
+        if (const QString key = soundKey(i); !m_sounds.contains(key))
+            return key == m_replyKey;
+    return false;
+}
+
 void Speaker::dropRequest() {
     if (!m_reply)
         return;
@@ -537,13 +547,16 @@ void Speaker::dropRequest() {
 void Speaker::fetch() {
     if (!m_awake || m_state == State::Off)
         return;
-    while (!m_reply && m_next < m_pieces.size()) {
-        int ahead = 0;
+    while (m_next < m_pieces.size()) {
+        int ahead = m_chunks.contains(m_heardChunk) ? std::max(0, m_chunks[m_heardChunk].length - m_heardMs) : 0;
         for (const Chunk &chunk : std::as_const(m_chunks))
             if (chunk.piece > m_current)
                 ahead += chunk.length;
         if (ahead > aheadMs)
             return;
+        // With little left to hear, the next words are wanted soon.
+        if (ahead < soonMs && !m_reply)
+            openShort(m_next);
         const int piece = m_next;
         const QString key = soundKey(piece);
         if (m_sounds.contains(key)) {
@@ -551,6 +564,8 @@ void Speaker::fetch() {
             enqueue(piece, m_sounds.value(key));
             continue;
         }
+        if (m_reply)
+            return;
         QNetworkRequest request(QUrl(m_endpoint + "/audio/speech"));
         request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
         request.setRawHeader("Authorization", "Bearer " + m_key);
@@ -561,13 +576,14 @@ void Speaker::fetch() {
         body.insert("voice", language == "en" ? m_voice : m_voice.at(1) == 'm' ? QString("man") : QString("woman"));
         if (language != "en")
             body.insert("language", language);
+        m_replyKey = key;
         m_reply = m_network.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
         connect(m_reply, &QNetworkReply::finished, this,
-                [this, reply = m_reply.data(), piece, key] { receive(reply, piece, key); });
+                [this, reply = m_reply.data(), key] { receive(reply, key); });
     }
 }
 
-void Speaker::receive(QNetworkReply *reply, int piece, const QString &key) {
+void Speaker::receive(QNetworkReply *reply, const QString &key) {
     reply->deleteLater();
     m_reply = nullptr;
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -597,20 +613,21 @@ void Speaker::receive(QNetworkReply *reply, int piece, const QString &key) {
     m_soundOrder << key;
     while (m_soundOrder.size() > soundsKept)
         m_sounds.remove(m_soundOrder.takeFirst());
-    m_next = piece + 1;
-    enqueue(piece, sound);
+    // Queued now, unless what comes before it isn't yet.
+    if (m_next < m_pieces.size() && soundKey(m_next) == key) {
+        const int piece = m_next++;
+        enqueue(piece, sound);
+    }
     fetch();
 }
 
 void Speaker::enqueue(int piece, const Sound &sound) {
     const int next = piece + 1;
-    if (m_held < 0 && m_chunks.isEmpty() && next < m_pieces.size() && m_pieces[piece].words.size() <= 3) {
-        openShort(next);
-        if (!m_sounds.contains(soundKey(next))) {
-            m_held = piece;
-            m_heldSound = sound;
-            return;
-        }
+    if (m_held < 0 && m_chunks.isEmpty() && next < m_pieces.size() && m_pieces[piece].words.size() <= 3
+        && !m_sounds.contains(soundKey(next))) {
+        m_held = piece;
+        m_heldSound = sound;
+        return;
     }
     if (m_held >= 0)
         play(std::exchange(m_held, -1), m_heldSound);

@@ -549,6 +549,7 @@ public:
     QTemporaryDir dir;
     QList<QJsonObject> asked;
     QByteArray authorization;
+    int delay = 0;
 
     explicit FakeVoice(const QString &unit = "active", const QString &language = "en") {
         listen(QHostAddress::LocalHost);
@@ -567,8 +568,8 @@ public:
                 asked << QJsonDocument::fromJson(got.mid(head + 4)).object();
                 got.clear();
                 const QByteArray pcm = hum(asked.last().value("input").toString());
-                socket->write("HTTP/1.1 200 OK\r\nX-Sample-Rate: 24000\r\nContent-Length: " + QByteArray::number(pcm.size())
-                              + "\r\n\r\n" + pcm);
+                QTimer::singleShot(delay, socket, [socket, pcm] { socket->write("HTTP/1.1 200 OK\r\nX-Sample-Rate: 24000\r\nContent-Length: " + QByteArray::number(pcm.size())
+                              + "\r\n\r\n" + pcm); });
             });
         });
         write(dir.filePath("key"), "secret\n");
@@ -703,7 +704,7 @@ private slots:
         QVERIFY(pieces.size() > 2);
         QString together;
         for (const auto &piece : pieces) {
-            QVERIFY(piece.say.size() <= 240);
+            QVERIFY(piece.say.size() <= 140);
             // Marked on the page as the one sentence it is.
             QCOMPARE(piece.start, pieces.first().start);
             QCOMPARE(piece.end, pieces.first().end);
@@ -810,6 +811,53 @@ private slots:
         QTRY_COMPARE(output.queued.size(), 1);
         QTest::qWait(50);
         QCOMPARE(output.queued.size(), 1);
+    }
+
+    void speakerAsksForShortPartsUntilItIsAhead() {
+        FakeVoice voice;
+        SilentOutput output;
+        Speaker speaker;
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        const QString text = "This was not because he was cowardly and abject, quite the contrary; but for some time past he had been "
+                             "in an overstrained irritable condition, verging on hypochondria.";
+        speaker.read(text, {}, 0);
+        QTRY_COMPARE(output.queued.size(), 4);
+        QStringList asked;
+        for (const QJsonObject &one : std::as_const(voice.asked))
+            asked << one.value("input").toString();
+        QCOMPARE(asked, QStringList({"This was not because he was cowardly and abject,", "quite the contrary;",
+                                     "but for some time past he had been in an overstrained irritable condition,", "verging on hypochondria."}));
+        // On the page it stays the one sentence.
+        for (int i = 0; i < 4; ++i) {
+            QTRY_COMPARE(speaker.sentenceEnd(), int(text.size()));
+            QCOMPARE(speaker.sentenceStart(), 0);
+            if (i < 3)
+                output.next();
+        }
+    }
+
+    void speakerKeepsASoundStillWantedWhenMoved() {
+        FakeVoice voice;
+        voice.delay = 150;
+        SilentOutput output;
+        Speaker speaker;
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        speaker.read("One two three four. Five six seven eight. Nine ten eleven twelve.", {}, 0);
+        QTRY_COMPARE(output.queued.size(), 2);
+        QTRY_COMPARE(voice.asked.size(), 3);
+        // On to the second while the third is being made: it's asked for once.
+        speaker.nextSentence();
+        QCOMPARE(output.queued.size(), 1);
+        QTRY_COMPARE(output.queued.size(), 2);
+        QTest::qWait(200);
+        QCOMPARE(output.queued.size(), 2);
+        QCOMPARE(voice.asked.size(), 3);
+        // Another voice is another sound.
+        speaker.setVoice("bf_emma");
+        QTRY_COMPARE(output.queued.size(), 2);
+        QCOMPARE(voice.asked[3].value("voice").toString(), QString("bf_emma"));
     }
 
     void speakerSendsNothingToAnotherComputer() {

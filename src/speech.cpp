@@ -12,9 +12,10 @@ namespace Speech {
 
 namespace {
 
-// Longer than this, a sentence is said in parts: a voice loses its way in a
-// very long one, and its sound would be long in coming.
-constexpr int longSentence = 240;
+// About nine seconds of speech. The voice makes one sound at a time and finishes
+// what it has begun even when nobody waits for it any more, so a longer piece
+// would keep a reader who goes elsewhere waiting.
+constexpr int longSentence = 140;
 
 // Where a paragraph, a table's cell or a picture ends the words before it.
 bool breaks(QChar c) {
@@ -96,23 +97,6 @@ Piece take(const QString &text, int from, int to, const QList<bool> &skipped) {
     return piece;
 }
 
-Piece part(const Piece &whole, qsizetype first, qsizetype last) {
-    Piece piece;
-    piece.start = whole.start;
-    piece.end = whole.end;
-    const int from = first == 0 ? 0 : whole.words[first].from;
-    const int to = last + 1 < whole.words.size() ? whole.words[last + 1].from : int(whole.say.size());
-    piece.say = whole.say.mid(from, to - from).trimmed();
-    for (qsizetype i = first; i <= last; ++i) {
-        Word word = whole.words[i];
-        word.from -= from;
-        word.to = std::min(word.to - from, int(piece.say.size()));
-        piece.words << word;
-    }
-    piece.rest = last + 1 < whole.words.size() ? 0 : whole.rest;
-    return piece;
-}
-
 // How strong a pause the word ends with: 0 for none, up to 3 for a full stop.
 int pauseAfter(const QString &say, const Word &word) {
     for (int i = word.to - 1; i >= word.from; --i) {
@@ -127,6 +111,24 @@ int pauseAfter(const QString &say, const Word &word) {
             return 0;
     }
     return 0;
+}
+
+Piece part(const Piece &whole, qsizetype first, qsizetype last) {
+    Piece piece;
+    piece.start = whole.start;
+    piece.end = whole.end;
+    const int from = first == 0 ? 0 : whole.words[first].from;
+    const int to = last + 1 < whole.words.size() ? whole.words[last + 1].from : int(whole.say.size());
+    piece.say = whole.say.mid(from, to - from).trimmed();
+    for (qsizetype i = first; i <= last; ++i) {
+        Word word = whole.words[i];
+        word.from -= from;
+        word.to = std::min(word.to - from, int(piece.say.size()));
+        piece.words << word;
+    }
+    // The pause its comma would have had, were it said in one.
+    piece.rest = last + 1 < whole.words.size() ? 110 * std::min(2, pauseAfter(whole.say, whole.words[last])) : whole.rest;
+    return piece;
 }
 
 // Cut at the pause nearest the middle, again and again, until every part is short enough.
@@ -279,7 +281,7 @@ QList<Piece> openShort(const Piece &piece) {
     static const QSet<QString> breath{"and", "but", "which", "who", "whom", "when", "while", "where", "because", "until", "though", "although"};
     const auto word = [&](qsizetype i) { return piece.say.mid(piece.words[i].from, piece.words[i].to - piece.words[i].from).toLower(); };
     qsizetype comma = -1, breathed = -1;
-    for (qsizetype i = 2; i + 4 < piece.words.size() && comma < 0; ++i) {
+    for (qsizetype i = 2; i + 3 < piece.words.size() && comma < 0; ++i) {
         if (pauseAfter(piece.say, piece.words[i]) > 0)
             comma = i;
         // "The garret in which he lodged" is parted before "in".

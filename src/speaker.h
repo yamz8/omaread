@@ -131,13 +131,15 @@ private:
     int pieceAt(int place) const;
     // Asks for the sounds next needed, one at a time.
     void fetch();
-    void receive(QNetworkReply *reply, int piece, const QString &key);
+    void receive(QNetworkReply *reply, const QString &key);
     void enqueue(int piece, const Sound &sound);
     void play(int piece, const Sound &sound);
     // Parts a long piece in two when its sound is wanted soon and isn't made.
     void openShort(int piece);
     QString soundKey(int piece) const;
     void dropRequest();
+    // Whether the sound being made is the next one missing from here on.
+    bool requestServes(int piece) const;
     void tick();
     void inhibitIdle(bool inhibit);
     VoiceOutput *output();
@@ -163,6 +165,7 @@ private:
     // A word or two that opens the reading, kept until what follows is made, so
     // a chapter's number isn't said and followed by a long silence.
     int m_held = -1;
+    QString m_replyKey;
     Sound m_heldSound;
     QHash<int, Chunk> m_chunks;
     int m_lastChunk = 0;
