@@ -1661,6 +1661,25 @@ QImage Book::renderPage(int page, const QSize &requested, const QColor &backgrou
     if (image.isNull() || !background.isValid() || !foreground.isValid())
         return image;
 
+    // A document's photographs would be negatives in a dark theme. They are
+    // looked for once a page, in a drawing large enough to tell from words.
+    if (kind == Kind::Pdf) {
+        QList<QRectF> pictures;
+        bool known = false;
+        {
+            QMutexLocker lock(&m_pictureMutex);
+            known = m_pictures.contains(page);
+            pictures = m_pictures.value(page);
+        }
+        if (!known) {
+            const double shape = page < aspects.size() && aspects[page] > 0 ? aspects[page] : 0.7071;
+            pictures = findPictures(image.width() >= 700 ? image : renderPage(page, QSize(900, qRound(900 / shape))));
+            QMutexLocker lock(&m_pictureMutex);
+            m_pictures.insert(page, pictures);
+        }
+        return themed(image, background, foreground, pictures);
+    }
+
     // A tint keeps the page's lightness and swaps its colors for the theme's:
     // white paper becomes the background and black ink the foreground.
     QRgb ramp[256];
@@ -1674,6 +1693,134 @@ QImage Book::renderPage(int page, const QSize &requested, const QColor &backgrou
         auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
         for (int x = 0; x < image.width(); ++x)
             line[x] = ramp[qGray(line[x])];
+    }
+    return image;
+}
+
+QList<QRectF> Book::findPictures(const QImage &page) {
+    if (page.width() < 80 || page.height() < 80)
+        return {};
+    const QImage image = page.convertToFormat(QImage::Format_Grayscale8);
+    const int width = image.width(), height = image.height();
+    constexpr int paper = 235;
+    // The page in tiles about a word's height: one with hardly any paper in
+    // it is part of something solid. Between a text's letters there is always some.
+    const int tile = std::max(6, width / 80);
+    const int columns = (width + tile - 1) / tile, rows = (height + tile - 1) / tile;
+    QList<bool> solid(columns * rows, false);
+    for (int row = 0; row < rows; ++row)
+        for (int column = 0; column < columns; ++column) {
+            const int right = std::min(width, (column + 1) * tile), bottom = std::min(height, (row + 1) * tile);
+            int white = 0, all = 0;
+            for (int y = row * tile; y < bottom; ++y) {
+                const uchar *line = image.constScanLine(y);
+                for (int x = column * tile; x < right; ++x, ++all)
+                    white += line[x] >= paper;
+            }
+            solid[row * columns + column] = white * 100 < all * 15;
+        }
+    QList<QRectF> pictures;
+    QList<bool> seen(solid.size(), false);
+    for (int start = 0; start < solid.size(); ++start) {
+        if (!solid[start] || seen[start])
+            continue;
+        // Everything solid that touches it, and the box around that.
+        QList<int> reach{start};
+        seen[start] = true;
+        QRect box(start % columns, start / columns, 1, 1);
+        for (qsizetype i = 0; i < reach.size(); ++i) {
+            const int column = reach[i] % columns, row = reach[i] / columns;
+            box |= QRect(column, row, 1, 1);
+            const auto visit = [&](int c, int r) {
+                if (c < 0 || r < 0 || c >= columns || r >= rows || seen[r * columns + c] || !solid[r * columns + c])
+                    return;
+                seen[r * columns + c] = true;
+                reach << r * columns + c;
+            };
+            visit(column - 1, row);
+            visit(column + 1, row);
+            visit(column, row - 1);
+            visit(column, row + 1);
+        }
+        if (box.width() * tile < width * 0.08 || box.height() * tile < height * 0.04
+            || reach.size() < box.width() * box.height() * 0.6)
+            continue;
+        // To the picture's own edge, which a tile only comes near.
+        int left = box.left() * tile, top = box.top() * tile;
+        int right = std::min(width, (box.right() + 1) * tile), bottom = std::min(height, (box.bottom() + 1) * tile);
+        const auto columnFull = [&](int x) {
+            int dark = 0;
+            for (int y = top; y < bottom; ++y)
+                dark += image.constScanLine(y)[x] < paper;
+            return dark * 2 > bottom - top;
+        };
+        const auto rowFull = [&](int y) {
+            const uchar *line = image.constScanLine(y);
+            int dark = 0;
+            for (int x = left; x < right; ++x)
+                dark += line[x] < paper;
+            return dark * 2 > right - left;
+        };
+        for (int i = 0; i < tile && left > 0 && columnFull(left - 1); ++i) --left;
+        for (int i = 0; i < tile && right < width && columnFull(right); ++i) ++right;
+        for (int i = 0; i < tile && top > 0 && rowFull(top - 1); ++i) --top;
+        for (int i = 0; i < tile && bottom < height && rowFull(bottom); ++i) ++bottom;
+        for (int i = 0; i < tile && !columnFull(left); ++i) ++left;
+        for (int i = 0; i < tile && !columnFull(right - 1); ++i) --right;
+        for (int i = 0; i < tile && !rowFull(top); ++i) ++top;
+        for (int i = 0; i < tile && !rowFull(bottom - 1); ++i) --bottom;
+        // A photograph has many tones, none of them most of it. A panel behind
+        // words has one or two, and a scan is mostly its paper.
+        qint64 tones[16] = {};
+        for (int y = top; y < bottom; ++y) {
+            const uchar *line = image.constScanLine(y);
+            for (int x = left; x < right; ++x)
+                ++tones[line[x] / 16];
+        }
+        const qint64 all = qint64(right - left) * (bottom - top);
+        int many = 0;
+        bool onPaper = false;
+        for (int tone = 0; tone < 16; ++tone) {
+            many += tones[tone] * 50 >= all;
+            onPaper = onPaper || (tone >= 10 && (tones[tone] + (tone < 15 ? tones[tone + 1] : 0)) * 2 >= all);
+        }
+        if (many >= 6 && !onPaper)
+            pictures << QRectF(double(left) / width, double(top) / height, double(right - left) / width,
+                               double(bottom - top) / height);
+    }
+    return pictures;
+}
+
+QImage Book::themed(const QImage &page, const QColor &background, const QColor &foreground,
+                    const QList<QRectF> &pictures) {
+    QImage image = page.convertToFormat(QImage::Format_RGB32);
+    int red[256], green[256], blue[256];
+    for (int level = 0; level < 256; ++level) {
+        const double t = level / 255.0;
+        red[level] = int(foreground.red() + (background.red() - foreground.red()) * t);
+        green[level] = int(foreground.green() + (background.green() - foreground.green()) * t);
+        blue[level] = int(foreground.blue() + (background.blue() - foreground.blue()) * t);
+    }
+    QList<QRect> kept;
+    for (const QRectF &picture : pictures)
+        kept << QRect(QPoint(qRound(picture.left() * image.width()), qRound(picture.top() * image.height())),
+                      QPoint(qRound(picture.right() * image.width()) - 1, qRound(picture.bottom() * image.height()) - 1));
+    for (int y = 0; y < image.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const auto over = std::find_if(kept.cbegin(), kept.cend(), [&](const QRect &r) { return r.contains(x, y); });
+            if (over != kept.cend()) {
+                x = over->right();
+                continue;
+            }
+            const int r = qRed(line[x]), g = qGreen(line[x]), b = qBlue(line[x]), grey = qGray(line[x]);
+            // The lightness is the theme's; a color that is one, and not the
+            // yellow of old paper or a letter's soft edge, is laid over it.
+            const int strength = std::clamp(std::max({r, g, b}) - std::min({r, g, b}) - 24, 0, 48);
+            line[x] = qRgb(std::clamp(red[grey] + (r - grey) * strength / 48, 0, 255),
+                           std::clamp(green[grey] + (g - grey) * strength / 48, 0, 255),
+                           std::clamp(blue[grey] + (b - grey) * strength / 48, 0, 255));
+        }
     }
     return image;
 }

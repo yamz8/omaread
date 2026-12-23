@@ -173,6 +173,9 @@ Popup {
                     backend.copyNotes()
                     win.say(qsTr("Copied as Markdown"))
                     event.accepted = true
+                } else if (event.key === Qt.Key_E && !event.modifiers && backend.canSave) {
+                    backend.pickNotesFolder()
+                    event.accepted = true
                 }
             }
 
@@ -287,8 +290,26 @@ Popup {
         // Del removes the mark chosen; only the way to take that back is shown.
         RowLayout {
             Layout.fillWidth: true
-            visible: backend.canUndoRemoval
-            Item { Layout.fillWidth: true }
+            visible: backend.canUndoRemoval || (backend.notebook.length > 0 && backend.canSave)
+            // Where the notes are also kept, or the way to have them kept somewhere.
+            Label {
+                objectName: "notesFolder"
+                Layout.fillWidth: true
+                visible: backend.canSave
+                horizontalAlignment: Text.AlignLeft
+                textFormat: Text.PlainText
+                text: (backend.notesFolder === "" ? qsTr("Save notes to a folder…") : qsTr("Saved in %1").arg(backend.notesFolder)) + "  (E)"
+                font.pixelSize: Math.round(win.uiSize * 6 / 7)
+                color: folderArea.containsMouse ? theme.foreground : win.muted
+                elide: Text.ElideMiddle
+                MouseArea {
+                    id: folderArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: backend.pickNotesFolder()
+                }
+            }
             Button {
                 objectName: "undoRemoval"
                 visible: backend.canUndoRemoval

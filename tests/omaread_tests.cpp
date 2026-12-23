@@ -517,6 +517,8 @@ class FakePicker : public FilePicker {
 public:
     int asked = 0;
     void openDocument() override { ++asked; }
+    int foldersAsked = 0;
+    void chooseFolder() override { ++foldersAsked; }
 };
 
 QQuickWindow *readerWindow(QQmlApplicationEngine &engine, Translator &translator, Theme &theme, Backend &backend) {
@@ -1756,6 +1758,542 @@ private slots:
         QVERIFY(again.justify());
     }
 
+    void photographsKeepTheirColorsInTheTheme() {
+        // A page of words, a colored line, a flat panel with words on it, and
+        // a photograph: only that is a picture.
+        QImage page(900, 1200, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        {
+            QPainter painter(&page);
+            QFont font("Noto Serif");
+            font.setPixelSize(16);
+            painter.setFont(font);
+            painter.setPen(Qt::black);
+            for (int y = 60; y < 500; y += 22)
+                painter.drawText(60, y, "The quick brown fox jumps over the lazy dog, and then does it all again in the rain.");
+            painter.fillRect(60, 900, 700, 6, QColor("#0000ff"));
+            painter.fillRect(60, 940, 700, 200, QColor("#d0e0ff"));
+            painter.drawText(90, 1000, "Words on a panel");
+        }
+        for (int y = 540; y < 840; ++y)
+            for (int x = 200; x < 700; ++x)
+                page.setPixel(x, y, qRgb((x - 200) / 2, (y - 540) * 5 / 6, 128 + 60 * ((x / 25 + y / 25) % 2)));
+        const QList<QRectF> pictures = Book::findPictures(page);
+        QCOMPARE(pictures.size(), 1);
+        QVERIFY(std::abs(pictures[0].left() * 900 - 200) < 4 && std::abs(pictures[0].right() * 900 - 700) < 4);
+        QVERIFY(std::abs(pictures[0].top() * 1200 - 540) < 4 && std::abs(pictures[0].bottom() * 1200 - 840) < 4);
+        const QImage dark = Book::themed(page, QColor("#101418"), QColor("#e0e0e0"), pictures);
+        QCOMPARE(dark.pixelColor(5, 5), QColor("#101418"));
+        QCOMPARE(dark.pixel(450, 700), page.pixel(450, 700));
+        // The line stays blue, and the panel is dark for its words to read on.
+        const QColor line = dark.pixelColor(400, 902), panel = dark.pixelColor(700, 1100);
+        QVERIFY(line.blue() > line.red() + 30);
+        QVERIFY(panel.lightness() < 90);
+
+        // A scan is all one picture to its file, but it's paper with words on it.
+        QImage scan = page.copy(0, 0, 900, 530).scaled(900, 1200);
+        for (int y = 0; y < scan.height(); ++y)
+            for (int x = 0; x < scan.width(); ++x)
+                scan.setPixel(x, y, qRgb(qRed(scan.pixel(x, y)) * 200 / 255, qGreen(scan.pixel(x, y)) * 195 / 255,
+                                         qBlue(scan.pixel(x, y)) * 180 / 255));
+        QCOMPARE(Book::findPictures(scan).size(), 0);
+        QVERIFY(Book::themed(scan, QColor("#101418"), QColor("#e0e0e0"), {}).pixelColor(5, 5).lightness() < 110);
+
+        // And in a PDF, drawn small or large.
+        QTemporaryDir dir;
+        const QString path = dir.filePath("photo.pdf");
+        {
+            QPdfWriter writer(path);
+            writer.setPageSize(QPageSize(QPageSize::A4));
+            QPainter painter(&writer);
+            painter.drawImage(QRect(writer.width() / 4, writer.height() / 3, writer.width() / 2, writer.height() / 4),
+                              page.copy(200, 540, 500, 300));
+        }
+        Book::Error error;
+        const auto book = Book::load(path, 1, &error);
+        QVERIFY(book);
+        for (const QSize &size : {QSize(300, 424), QSize(1000, 1414)}) {
+            const QImage plain = book->renderPage(0, size);
+            const QImage themed = book->renderPage(0, size, QColor("#101418"), QColor("#e0e0e0"));
+            QCOMPARE(themed.pixelColor(3, 3), QColor("#101418"));
+            const QPoint middle(plain.width() / 2, plain.height() * 0.46);
+            QCOMPARE(themed.pixel(middle), plain.pixel(middle));
+        }
+    }
+
+    void backendKeepsTheThemeForPdfsAndComicsApart() {
+        QTemporaryDir state, files;
+        FakePicker picker;
+        const QString comic = files.filePath("comic.cbz"), pdf = files.filePath("paper.pdf");
+        {
+            QImage image(200, 300, QImage::Format_RGB32);
+            image.fill(Qt::white);
+            QBuffer png;
+            png.open(QIODevice::WriteOnly);
+            image.save(&png, "PNG");
+            archive *zip = archive_write_new();
+            archive_write_set_format_zip(zip);
+            archive_write_open_filename(zip, comic.toUtf8());
+            archive_entry *entry = archive_entry_new();
+            archive_entry_set_pathname(entry, "1.png");
+            archive_entry_set_size(entry, png.data().size());
+            archive_entry_set_filetype(entry, AE_IFREG);
+            archive_entry_set_perm(entry, 0644);
+            archive_write_header(zip, entry);
+            archive_write_data(zip, png.data().constData(), size_t(png.data().size()));
+            archive_entry_free(entry);
+            archive_write_close(zip);
+            archive_write_free(zip);
+            QPdfWriter writer(pdf);
+            QPainter painter(&writer);
+            painter.drawText(500, 500, "Paper");
+        }
+        {
+            Backend backend(state.path(), &picker);
+            backend.openFile(pdf);
+            QTRY_COMPARE(backend.kind(), QString("pdf"));
+            backend.setTintPages(true);
+            QSignalSpy changed(&backend, &Backend::tintChanged);
+            backend.openFile(comic);
+            QTRY_COMPARE(backend.kind(), QString("comic"));
+            QVERIFY(changed.count() > 0);
+            QVERIFY(!backend.tintPages());
+            backend.setSpread(true);
+            backend.save();
+        }
+        Backend again(state.path(), &picker);
+        again.openFile(pdf);
+        QTRY_COMPARE(again.kind(), QString("pdf"));
+        QVERIFY(again.tintPages());
+        QVERIFY(again.spread());
+        // A flowing book has a choice of its own of one page or two.
+        again.openFile(writeText(files.filePath("text.md"), "# Text\nWords.\n"));
+        QTRY_COMPARE(again.kind(), QString("markdown"));
+        QVERIFY(!again.spread());
+    }
+
+    void backendCountsDaysTheGoalWasMet() {
+        QTemporaryDir state, files;
+        FakePicker picker;
+        const QDate today = QDate::currentDate();
+        QJsonObject days;
+        // Three days up to yesterday, a gap, and one before it.
+        for (const int back : {1, 2, 3, 5})
+            days.insert(today.addDays(-back).toString(Qt::ISODate), 20 * 60);
+        QVERIFY(write(state.filePath("library.json"), QJsonDocument(QJsonObject{{"readingDays", days}}).toJson()));
+        {
+            Backend backend(state.path(), &picker);
+            QCOMPARE(backend.readingStats().value("streak").toInt(), 0);
+            backend.setDailyGoal(20);
+            QCOMPARE(backend.readingStats().value("streak").toInt(), 3);
+            QVERIFY(!backend.readingStats().value("met").toBool());
+            QSignalSpy reached(&backend, &Backend::goalReached);
+            backend.noteTimeRead(300);
+            backend.openFile(writeText(files.filePath("a.md"), "# A\nWords.\n"));
+            QTRY_VERIFY(backend.isOpen());
+            for (int i = 0; i < 3; ++i)
+                backend.noteTimeRead(300);
+            QCOMPARE(reached.count(), 0);
+            // Said once, on the page that gets there.
+            backend.noteTimeRead(300);
+            backend.noteTimeRead(300);
+            QCOMPARE(reached.count(), 1);
+            QCOMPARE(reached.first().first().toInt(), 4);
+            const QVariantList week = backend.readingStats().value("days").toList();
+            QCOMPARE(week.size(), 7);
+            QCOMPARE(week.last().toMap().value("minutes").toInt(), 25);
+            QVERIFY(!week[2].toMap().value("met").toBool());
+            // Asking more of each day asks it of the days before too.
+            backend.setDailyGoal(30);
+            QCOMPARE(backend.readingStats().value("streak").toInt(), 0);
+            backend.save();
+        }
+        Backend again(state.path(), &picker);
+        QCOMPARE(again.dailyGoal(), 30);
+    }
+
+    void backendSavesNotesToAFolder() {
+        QTemporaryDir state, files, notes;
+        FakePicker picker;
+        const auto read = [&](const QString &name) {
+            QFile file(notes.filePath(name));
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        const QString first = writeText(files.filePath("first.md"), "# A Tale: One/Two\n\nThe first words to mark.\n");
+        const QString second = writeText(files.filePath("second.md"), "# Second\n\nOther words to mark.\n");
+        // One of the reader's own, of the same name as the second's.
+        QVERIFY(write(notes.filePath("Second.md"), "mine\n"));
+        Backend backend(state.path(), &picker);
+        backend.openFile(first);
+        QTRY_COMPARE(backend.path(), first);
+        const QString title = backend.title();
+        QVERIFY(backend.addHighlight(5, 12, "first words", "yellow") >= 0);
+        backend.openFile(second);
+        QTRY_COMPARE(backend.path(), second);
+        QVERIFY(backend.addHighlight(5, 12, "other words", "yellow") >= 0);
+
+        backend.pickNotesFolder();
+        QCOMPARE(picker.foldersAsked, 1);
+        emit picker.folderSelected(QUrl::fromLocalFile(notes.path()));
+        QCOMPARE(backend.notesFolder(), notes.path());
+        backend.save();
+        const QString own = QDir(notes.path()).entryList({"* (2).md"}).value(0);
+        QVERIFY(!own.isEmpty());
+        QVERIFY(read(own).contains("> other words"));
+        QCOMPARE(read("Second.md"), QString("mine\n"));
+        // The book not open is saved in the background, under a name any
+        // file system takes.
+        QTRY_COMPARE(QDir(notes.path()).entryList(QDir::Files).size(), 3);
+        for (const QString &name : QDir(notes.path()).entryList(QDir::Files))
+            QVERIFY(!name.contains(':') && !name.contains('/'));
+
+        // What the reader adds under the last line stays.
+        QVERIFY(write(notes.filePath(own), read(own).toUtf8() + "My own thought.\n"));
+        backend.setHighlightNote(0, "A note");
+        backend.save();
+        QVERIFY(read(own).contains("A note"));
+        QVERIFY(read(own).endsWith("My own thought.\n"));
+        // Unmarked, its file stays, with nothing marked in it.
+        backend.removeHighlight(0);
+        backend.save();
+        QVERIFY(!read(own).contains("other words"));
+        QVERIFY(read(own).endsWith("My own thought.\n"));
+
+        // A folder gone is said, not made again; the notes are in the library.
+        const QString gone = notes.filePath("gone");
+        QVERIFY(QDir().mkpath(gone));
+        backend.setNotesFolder(gone);
+        QVERIFY(QDir(gone).removeRecursively());
+        QVERIFY(backend.addHighlight(5, 12, "other words", "yellow") >= 0);
+        backend.save();
+        QVERIFY(!backend.error().isEmpty());
+        QVERIFY(!QFileInfo::exists(gone));
+    }
+
+    void backendGroupsBooksInCollections() {
+        QTemporaryDir state, files;
+        FakePicker picker;
+        const QString one = writeText(files.filePath("one.md"), "# One\nWords.\n");
+        const auto of = [](const Backend &backend, const QString &path) {
+            for (const QVariant &book : backend.library())
+                if (book.toMap().value("path") == path)
+                    return book.toMap().value("collections").toStringList();
+            return QStringList{"missing"};
+        };
+        {
+            Backend backend(state.path(), &picker);
+            backend.setFolders({files.path()});
+            QTRY_COMPARE(backend.library().size(), 1);
+            QVERIFY(backend.addCollection("  To   read "));
+            QVERIFY(!backend.addCollection("to read"));
+            QVERIFY(!backend.addCollection("  "));
+            QVERIFY(backend.addCollection("C++ (work)"));
+            backend.setInCollection(one, "To read", true);
+            backend.setInCollection(one, "C++ (work)", true);
+            backend.setInCollection(one, "None such", true);
+            // Kept through opening, which writes the book's entry anew.
+            backend.openFile(one);
+            QTRY_VERIFY(backend.isOpen());
+            QCOMPARE(of(backend, one), (QStringList{"To read", "C++ (work)"}));
+            backend.setLibraryCollection("C++ (work)");
+            QVERIFY(!backend.renameCollection("C++ (work)", "TO READ"));
+            QVERIFY(backend.renameCollection("C++ (work)", "Work \\1"));
+            QCOMPARE(backend.libraryCollection(), QString("Work \\1"));
+            backend.save();
+        }
+        Backend again(state.path(), &picker);
+        QCOMPARE(again.collections(), (QStringList{"To read", "Work \\1"}));
+        QCOMPARE(again.libraryCollection(), QString("Work \\1"));
+        QCOMPARE(of(again, one), (QStringList{"To read", "Work \\1"}));
+        again.removeCollection("Work \\1");
+        QCOMPARE(again.libraryCollection(), QString());
+        QCOMPARE(of(again, one), QStringList{"To read"});
+        QCOMPARE(again.library().size(), 1);
+    }
+
+    void windowReadsTwoPagesOfText() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        window->resize(1400, 800);
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.setTransition("none");
+        QString text = "# Story\n\n";
+        for (int i = 0; i < 260; ++i)
+            text += QString("Paragraph %1 of a long chapter, with words enough in it to run over a few lines of the "
+                            "column it is set in, however wide the window makes that column.\n\n").arg(i);
+        backend.openFile(writeText(files.filePath("story.md"), text.toUtf8()));
+        QTRY_VERIFY(backend.isOpen());
+        auto *view = item(window->contentItem(), "view");
+        auto *prose = item(window->contentItem(), "prose");
+        auto *page = item(window->contentItem(), "facingPage");
+        auto *facing = item(window->contentItem(), "facing");
+        auto *where = item(window->contentItem(), "where");
+        QVERIFY(view && prose && page && facing && where);
+        QTRY_VERIFY(window->property("pageTops").toList().size() > 6);
+        QVERIFY(!page->isVisible());
+
+        QTest::keyClick(window, Qt::Key_D);
+        QVERIFY(backend.spread());
+        QTRY_VERIFY(page->isVisible());
+        const auto tops = [&] { return window->property("pageTops").toList(); };
+        QTRY_COMPARE(facing->property("length").toInt(), prose->property("length").toInt());
+        QTRY_VERIFY(tops().size() > 6);
+        // The page beside starts where the first ends, clear of it, and Space
+        // turns both.
+        QVERIFY(page->x() >= prose->x() + prose->width());
+        QVERIFY(page->x() + page->width() <= view->width());
+        QTRY_COMPARE(page->property("from").toDouble(), tops()[1].toDouble());
+        QCOMPARE(facing->height(), prose->height());
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(view->property("contentY").toDouble(), tops()[2].toDouble());
+        QCOMPARE(page->property("from").toDouble(), tops()[3].toDouble());
+        backend.setProgressShows("page");
+        QTRY_VERIFY(!backend.countingPages());
+        QTRY_VERIFY2(where->property("text").toString().startsWith("Pages 3"), qPrintable(where->property("text").toString()));
+        QTest::keyClick(window, Qt::Key_Space, Qt::ShiftModifier);
+        QTRY_COMPARE(view->property("contentY").toDouble(), 0.0);
+
+        // Words chosen on the second page are highlighted as any are, with
+        // the bar beside them there.
+        const QPointF from = facing->mapToScene(QPointF(4, page->property("from").toDouble() + 12));
+        QTest::mousePress(window, Qt::LeftButton, {}, from.toPoint());
+        QTest::mouseMove(window, (from + QPointF(80, 0)).toPoint());
+        QTest::mouseMove(window, (from + QPointF(160, 0)).toPoint());
+        QTest::mouseRelease(window, Qt::LeftButton, {}, (from + QPointF(160, 0)).toPoint());
+        QTRY_VERIFY(!prose->property("selectedText").toString().isEmpty());
+        QCOMPARE(prose->property("selectedText"), facing->property("selectedText"));
+        QTRY_VERIFY(window->property("busy").toBool());
+        QTest::keyClick(window, Qt::Key_H);
+        QTRY_COMPARE(backend.highlights().size(), 1);
+        if (window->property("busy").toBool())
+            QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("busy").toBool());
+        QVERIFY(backend.isOpen());
+
+        // The end is reached with its last page on either side.
+        QTest::keyClick(window, Qt::Key_D);
+        QTRY_VERIFY(!page->isVisible());
+        QTest::keyClick(window, Qt::Key_D);
+        QTRY_VERIFY(page->isVisible());
+        QTRY_VERIFY(tops().size() > 6);
+        for (int i = 0; i < 200 && backend.progress() < 1; ++i)
+            QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(backend.progress(), 1.0);
+        // Too narrow for two, it shows one, and two again with the room.
+        window->resize(620, 800);
+        QTRY_VERIFY(!page->isVisible());
+        QVERIFY(backend.spread());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowKeepsGoalsAndCollections() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        const QDate today = QDate::currentDate();
+        QJsonObject days;
+        for (int back = 0; back < 6; ++back)
+            days.insert(today.addDays(-back).toString(Qt::ISODate), (back == 3 ? 12 : 21 + 6 * back) * 60);
+        QVERIFY(QDir().mkpath(dir.path() + "/state"));
+        QVERIFY(write(dir.path() + "/state/library.json", QJsonDocument(QJsonObject{{"readingDays", days}}).toJson()));
+        Backend backend(dir.path() + "/state", &picker);
+        writeText(books.filePath("one.md"), "# One\nText.\n");
+        writeText(books.filePath("two.md"), "# Two\nText.\n");
+        backend.setFolders({books.path()});
+        backend.setLibraryView("grid");
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        QTRY_VERIFY(window->property("settled").toBool());
+        const auto shown = [&] { return window->property("shelf").toList().size(); };
+        QTRY_COMPARE(shown(), 2);
+
+        // G opens the goal, and the arrows set it.
+        QTest::keyClick(window, Qt::Key_G);
+        auto *goal = window->findChild<QObject *>("goalDialog");
+        QVERIFY(goal);
+        QTRY_VERIFY(goal->property("opened").toBool());
+        for (int i = 0; i < 4; ++i)
+            QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(backend.dailyGoal(), 20);
+        QTest::keyClick(window, Qt::Key_Left);
+        QCOMPARE(backend.dailyGoal(), 15);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!goal->property("visible").toBool());
+
+        // C, with no collections yet, asks for the first one's name, and
+        // puts the book chosen in it. Its letters are letters there.
+        QTest::keyClick(window, Qt::Key_C);
+        auto *collections = window->findChild<QObject *>("collectionsDialog");
+        QVERIFY(collections);
+        QTRY_VERIFY(collections->property("opened").toBool());
+        for (const char letter : {'s', 'c', 'n'})
+            QTest::keyClick(window, letter);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.collections(), QStringList{"scn"});
+        const auto held = [&] {
+            int count = 0;
+            for (const QVariant &book : backend.library())
+                count += book.toMap().value("collections").toStringList().contains("scn");
+            return count;
+        };
+        QCOMPARE(held(), 1);
+        // Space takes it out and puts it back; Enter shows the collection.
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(held(), 0);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(held(), 1);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!collections->property("visible").toBool());
+        QCOMPARE(backend.libraryCollection(), QString("scn"));
+        QCOMPARE(shown(), 1);
+        // Removed, every book is there again; Undo brings it back with its book.
+        QTest::keyClick(window, Qt::Key_C);
+        QTRY_VERIFY(collections->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Delete);
+        QCOMPARE(backend.collections(), QStringList());
+        QCOMPARE(shown(), 2);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!collections->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(backend.collections(), QStringList{"scn"});
+        QCOMPARE(held(), 1);
+        // Escape in the library goes back to every book.
+        backend.setLibraryCollection("scn");
+        QCOMPARE(shown(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(backend.libraryCollection(), QString());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void backendSetsTextInAnInstalledFont() {
+        QTemporaryDir state;
+        FakePicker picker;
+        QString family;
+        {
+            Backend backend(state.path(), &picker);
+            QCOMPARE(backend.typefaceFamily(), QString("Noto Serif"));
+            const QStringList families = backend.fontFamilies();
+            if (families.isEmpty())
+                QSKIP("no fonts installed");
+            family = families.last();
+            backend.setTypeface(family);
+            QCOMPARE(backend.typeface(), family);
+            QCOMPARE(backend.typefaceFamily(), family);
+            backend.setTypeface("No Such Font");
+            QCOMPARE(backend.typeface(), family);
+            backend.save();
+        }
+        Backend again(state.path(), &picker);
+        QCOMPARE(again.typeface(), family);
+    }
+
+    void fontsOfEveryLivingScriptAreListed() {
+        QTemporaryDir state;
+        FakePicker picker;
+        Backend backend(state.path(), &picker);
+        const QStringList all = QFontDatabase::families(), listed = backend.fontFamilies();
+        int seen = 0;
+        for (const char *family : {"Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Sans Thaana",
+                                   "Noto Sans Cherokee", "Noto Serif Ethiopic"})
+            if (all.contains(family)) {
+                ++seen;
+                QVERIFY2(listed.contains(family), family);
+            }
+        for (const char *family : {"Material Symbols Outlined", "Noto Sans Symbols 2", "Noto Color Emoji"})
+            QVERIFY2(!listed.contains(family), family);
+        if (seen == 0)
+            QSKIP("none of these fonts are installed");
+    }
+
+    void windowDropsAFontOnlyTried() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        if (backend.fontFamilies().size() < 3)
+            QSKIP("too few fonts installed");
+        QQmlApplicationEngine engine;
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.openFile(writeText(files.filePath("story.md"), "# Story\n\nWords.\n"));
+        QTRY_VERIFY(backend.isOpen());
+        QObject *settings = window->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        const auto pick = [&] {
+            QTest::keyClick(window, Qt::Key_S);
+            QTest::keyClick(window, Qt::Key_Right);
+            QTest::keyClick(window, Qt::Key_Right);
+            return settings->property("picking").toBool();
+        };
+        // Again if need be: Qt passes over a click outside a panel that has only
+        // just opened, for longer on a busy machine.
+        const auto clickAway = [&](bool afterAnArrow) {
+            for (int i = 0; i < 50 && settings->property("visible").toBool(); ++i) {
+                if (afterAnArrow)
+                    QTest::keyClick(window, Qt::Key_Up);
+                QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, 60));
+                QTest::qWait(60);
+            }
+            return !settings->property("visible").toBool();
+        };
+        QVERIFY(pick());
+        // Ctrl+F doesn't open the find bar behind the fonts.
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QVERIFY(!window->property("finding").toBool());
+        // A click on the page right after an arrow puts back the font before,
+        // and that arrow's font doesn't come after it.
+        QVERIFY(clickAway(true));
+        QTest::qWait(200);
+        QCOMPARE(backend.typeface(), QString("sans"));
+        // The search has let go of the keys: the settings have them.
+        QTest::keyClick(window, Qt::Key_S);
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(settings->property("row").toInt(), 1);
+        QTest::qWait(200);
+        QCOMPARE(backend.typeface(), QString("sans"));
+        QTest::keyClick(window, Qt::Key_S);
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // The first match is tried as it's typed, and gone when it's cleared.
+        QTest::keyClick(window, Qt::Key_S);
+        QTest::keyClick(window, Qt::Key_Right);
+        QVERIFY(settings->property("picking").toBool());
+        const QString name = backend.fontFamilies().constFirst();
+        for (const QChar letter : name)
+            QTest::keyClick(window, letter.toLatin1());
+        const QString first = settings->property("found").toStringList().value(0);
+        QTRY_COMPARE(backend.typeface(), first);
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Backspace);
+        QTRY_COMPARE(backend.typeface(), QString("sans"));
+        for (const QChar letter : name)
+            QTest::keyClick(window, letter.toLatin1());
+        QTRY_COMPARE(backend.typeface(), first);
+        QVERIFY(clickAway(false));
+        QCOMPARE(backend.typeface(), QString("sans"));
+    }
+
     void backendRemembersTheTypesHidden() {
         QTemporaryDir state;
         FakePicker picker;
@@ -2649,6 +3187,36 @@ private slots:
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(backend.typeface(), QString("sans"));
         QCOMPARE(backend.section(), 0);
+        // Past sans are the fonts installed: an arrow tries one on the page,
+        // Escape puts back the one before, and Enter keeps it.
+        const QStringList families = backend.fontFamilies();
+        if (families.size() > 2) {
+            QObject *fonts = window->findChild<QObject *>("settings");
+            QTest::keyClick(window, Qt::Key_Right);
+            QVERIFY(fonts->property("picking").toBool());
+            QCOMPARE(backend.typeface(), QString("sans"));
+            const bool atEnd = families.indexOf("Noto Sans") == families.size() - 1;
+            QTest::keyClick(window, atEnd ? Qt::Key_Up : Qt::Key_Down);
+            QTRY_VERIFY(backend.typeface() != "sans");
+            const QString tried = backend.typeface();
+            QCOMPARE(prose->property("font").value<QFont>().family(), tried);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QVERIFY(!fonts->property("picking").toBool());
+            QVERIFY(fonts->property("visible").toBool());
+            QCOMPARE(backend.typeface(), QString("sans"));
+            // Typing narrows the list; S is a letter there.
+            QTest::keyClick(window, Qt::Key_Right);
+            for (const QChar letter : tried)
+                QTest::keyClick(window, letter.toLatin1());
+            QVERIFY(fonts->property("visible").toBool());
+            const QString first = fonts->property("found").toStringList().value(0);
+            QVERIFY(first.contains(tried));
+            QTest::keyClick(window, Qt::Key_Return);
+            QCOMPARE(backend.typeface(), first);
+            QVERIFY(!fonts->property("picking").toBool());
+            QTest::keyClick(window, Qt::Key_Left);
+            QCOMPARE(backend.typeface(), QString("sans"));
+        }
         // Line spacing, the column, and justified lines, each two rows on.
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Down);

@@ -9,6 +9,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonArray>
@@ -16,6 +17,7 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QProcess>
+#include <QRawFont>
 #include <QRegularExpression>
 #include <QQuickTextDocument>
 #include <QSaveFile>
@@ -84,6 +86,12 @@ Backend::Backend(const QString &stateDirectory, FilePicker *picker, QObject *par
         emit notebookChanged();
     });
     connect(this, &Backend::bookChanged, this, &Backend::tocChanged);
+    connect(this, &Backend::bookChanged, this, &Backend::tintChanged);
+    connect(this, &Backend::bookChanged, this, &Backend::spreadChanged);
+    // A book just opened counts too: its notes may be from before there was a folder.
+    const auto marked = [this] { m_notesChanged = m_notesChanged || (m_book && !m_notesFolder.isEmpty()); };
+    connect(this, &Backend::bookmarksChanged, this, marked);
+    connect(this, &Backend::highlightsChanged, this, marked);
     m_scanTimer.setSingleShot(true);
     m_scanTimer.setInterval(400);
     connect(&m_scanTimer, &QTimer::timeout, this, &Backend::scanFolders);
@@ -101,6 +109,7 @@ Backend::Backend(const QString &stateDirectory, FilePicker *picker, QObject *par
     m_pageTimer.setInterval(250);
     connect(&m_pageTimer, &QTimer::timeout, this, &Backend::countPages);
     connect(m_picker, &FilePicker::openSelected, this, &Backend::openUrl);
+    connect(m_picker, &FilePicker::folderSelected, this, [this](const QUrl &url) { setNotesFolder(url.toLocalFile()); });
     connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { setProblem(Problem::Picker, message); });
     m_canSave = readState();
     if (!m_canSave)
@@ -143,10 +152,20 @@ bool Backend::readState() {
     const QJsonObject state = document.object();
     m_textScale = std::clamp(state.value("textScale").toDouble(defaultTextScale), 0.8, 4.0);
     m_tintPages = state.value("tintPages").toBool();
+    // One setting for both, before they were kept apart.
+    m_tintComics = state.value("tintComics").toBool(m_tintPages);
+    m_dailyGoal = std::clamp(state.value("dailyGoal").toInt(), 0, 24 * 60);
+    m_notesFolder = state.value("notesFolder").toString();
+    for (const QJsonValue &name : state.value("collections").toArray())
+        if (!name.toString().isEmpty() && !m_collections.contains(name.toString()))
+            m_collections << name.toString();
+    if (const QString name = state.value("libraryCollection").toString(); m_collections.contains(name))
+        m_libraryCollection = name;
     m_spread = state.value("spread").toBool();
+    m_spreadText = state.value("spreadText").toBool();
     if (const QString transition = state.value("transition").toString(); transitions().contains(transition))
         m_transition = transition;
-    if (const QString value = state.value("typeface").toString(); typefaces().contains(value))
+    if (const QString value = state.value("typeface").toString(); isTypeface(value))
         m_typeface = value;
     if (const QString value = state.value("lineSpacing").toString(); lineSpacings().contains(value))
         m_lineSpacing = value;
@@ -193,6 +212,9 @@ bool Backend::readState() {
         entry.edge = book.value("edgeSpread").isDouble() ? book.value("edge").toDouble(-1) : -1;
         entry.edgeSpread = book.value("edgeSpread").toDouble();
         entry.encryptedOf = book.value("encryptedOf").toString();
+        for (const QJsonValue &name : book.value("collections").toArray())
+            if (m_collections.contains(name.toString()))
+                entry.collections << name.toString();
         for (const QJsonValue &mark : book.value("highlights").toArray()) {
             const QJsonObject m = mark.toObject();
             Highlight h{m.value("section").toInt(), m.value("start").toInt(), m.value("end").toInt(),
@@ -220,6 +242,8 @@ void Backend::save() {
     m_saveTimer.stop();
     if (!m_canSave)
         return;
+    if (m_notesChanged)
+        saveNotes();
     QJsonArray books;
     for (const Entry &entry : std::as_const(m_library))
         books.append(QJsonObject{{"path", entry.path},         {"title", entry.title},
@@ -232,6 +256,7 @@ void Backend::save() {
                                  {"tone", entry.tone}, {"toneOf", entry.toneOf}, {"edge", entry.edge},
                                  {"edgeSpread", entry.edgeSpread},
                                  {"encryptedOf", entry.encryptedOf},
+                                 {"collections", QJsonArray::fromStringList(entry.collections)},
                                  {"series", entry.series}, {"seriesIndex", entry.seriesIndex},
                                  {"seriesOf", entry.seriesOf},
                                  {"length", double(entry.length)}, {"lengthOf", entry.lengthOf},
@@ -258,7 +283,9 @@ void Backend::save() {
                                       return marks;
                                   }()}});
     const QJsonObject state{
-        {"textScale", m_textScale}, {"tintPages", m_tintPages}, {"spread", m_spread}, {"transition", m_transition},
+        {"textScale", m_textScale}, {"tintPages", m_tintPages}, {"tintComics", m_tintComics},
+        {"dailyGoal", m_dailyGoal}, {"notesFolder", m_notesFolder},
+        {"collections", QJsonArray::fromStringList(m_collections)}, {"libraryCollection", m_libraryCollection}, {"spread", m_spread}, {"spreadText", m_spreadText}, {"transition", m_transition},
         {"typeface", m_typeface},   {"lineSpacing", m_lineSpacing}, {"columnWidth", m_columnWidth},
         {"justify", m_justify}, {"wordsPerMinute", m_wordsPerMinute},
         {"progressShows", m_progressShows}, {"folders", QJsonArray::fromStringList(m_folders)},
@@ -354,6 +381,7 @@ QVariantList Backend::listLibrary() const {
                             // How thick its spine stands on the shelf.
                             {"size", double(QFileInfo(entry.path).size())},
                             {"finished", entry.finished},
+                            {"collections", entry.collections},
                             {"started", entry.opened > 0},
                             // What forgetting the book would lose, so the library can ask first.
                             {"marks", int(entry.highlights.size() + entry.bookmarks.size())},
@@ -391,6 +419,7 @@ QString Backend::error() const {
         return tr("Couldn't read %1. Saving is disabled until you reopen Omaread.").arg(m_problemDetail);
     case Problem::Unsaved:
         return tr("Your places, highlights and notes couldn't be saved in %1.").arg(QFileInfo(m_problemDetail).path());
+    case Problem::Notes: return tr("Couldn't save your notes in %1. They are still in the library.").arg(m_problemDetail);
     }
     return {};
 }
@@ -673,19 +702,227 @@ void Backend::noteTimeRead(double seconds) {
     if (!m_book || seconds < 2)
         return;
     const QString today = QDate::currentDate().toString(Qt::ISODate);
+    const bool before = goalMet(QDate::currentDate());
     m_readingDays[today] += std::min(seconds, 300.0);
     // A year and a little is all the counts ask for.
     while (m_readingDays.size() > 400)
         m_readingDays.erase(m_readingDays.begin());
     emit statsChanged();
+    if (!before && goalMet(QDate::currentDate()))
+        emit goalReached(streak());
     scheduleSave();
+}
+
+bool Backend::goalMet(const QDate &day) const {
+    return m_dailyGoal > 0 && m_readingDays.value(day.toString(Qt::ISODate)) >= m_dailyGoal * 60;
+}
+
+// The days in a row the goal, as it is now, was met. Today counts once it
+// is, and until then doesn't break the run: there is still time.
+int Backend::streak() const {
+    QDate day = QDate::currentDate();
+    if (!goalMet(day))
+        day = day.addDays(-1);
+    int days = 0;
+    for (; goalMet(day); day = day.addDays(-1))
+        ++days;
+    return days;
+}
+
+void Backend::setDailyGoal(int minutes) {
+    minutes = std::clamp(minutes, 0, 24 * 60);
+    if (minutes == m_dailyGoal)
+        return;
+    m_dailyGoal = minutes;
+    emit statsChanged();
+    scheduleSave();
+}
+
+void Backend::pickNotesFolder() {
+    m_picker->chooseFolder();
+}
+
+void Backend::setNotesFolder(const QString &folder) {
+    const QString clean = folder.isEmpty() ? QString() : QDir::cleanPath(folder);
+    if (clean == m_notesFolder)
+        return;
+    m_notesFolder = clean;
+    m_notesChanged = m_book && !clean.isEmpty();
+    if (m_problem == Problem::Notes)
+        setProblem(Problem::None);
+    emit notesFolderChanged();
+    scheduleSave();
+    if (clean.isEmpty())
+        return;
+    // The other books with marks, read one by one in the background for their
+    // chapters' names. One that is gone or locked is saved when next opened.
+    struct Marked {
+        QString path;
+        QList<Highlight> highlights;
+        QList<Bookmark> bookmarks;
+    };
+    QList<Marked> marked;
+    for (const Entry &entry : std::as_const(m_library))
+        if ((!entry.highlights.isEmpty() || !entry.bookmarks.isEmpty()) && !(m_book && entry.path == m_book->path))
+            marked << Marked{entry.path, entry.highlights, entry.bookmarks};
+    if (marked.isEmpty())
+        return;
+    QThreadPool::globalInstance()->start([marked, clean, self = QPointer<Backend>(this)] {
+        bool saved = true;
+        for (const Marked &entry : marked) {
+            Book::Error error = Book::Error::None;
+            if (const auto book = Book::load(entry.path, 0, &error))
+                saved = writeNotes(clean, *book, entry.highlights, entry.bookmarks) && saved;
+        }
+        if (!saved)
+            QMetaObject::invokeMethod(qApp, [self, clean] {
+                if (self && self->m_notesFolder == clean)
+                    self->setProblem(Problem::Notes, clean);
+            }, Qt::QueuedConnection);
+    }, -1);
+}
+
+void Backend::saveNotes() {
+    m_notesChanged = false;
+    const Entry *entry = openEntry();
+    if (!entry || m_notesFolder.isEmpty())
+        return;
+    if (!writeNotes(m_notesFolder, *m_book, entry->highlights, entry->bookmarks))
+        setProblem(Problem::Notes, m_notesFolder);
+    else if (m_problem == Problem::Notes)
+        setProblem(Problem::None);
+}
+
+// One file a book, named by its title. It says which book it is for, so one
+// written by hand or for another book of that title is never touched, and
+// what the reader adds under its last line stays.
+bool Backend::writeNotes(const QString &folder, const Book &book, const QList<Highlight> &highlights,
+                         const QList<Bookmark> &bookmarks) {
+    // A folder on a drive not plugged in isn't made anew where it was.
+    if (!QFileInfo(folder).isDir())
+        return false;
+    static const QString own = QStringLiteral("<!-- Omaread: what you write below this line is kept -->");
+    const QString mark = "\nomaread: "
+        + QString::fromLatin1(QCryptographicHash::hash(book.path.toUtf8(), QCryptographicHash::Sha1).toHex().left(12)) + '\n';
+    // Neither what file systems refuse nor what breaks an Obsidian link.
+    static const QRegularExpression refused("[\\\\/:*?\"<>|#^\\[\\]\\x00-\\x1f]+");
+    QString name = QString(book.title).replace(refused, " ").simplified().left(80).trimmed();
+    while (name.startsWith('.'))
+        name.remove(0, 1);
+    if (name.isEmpty())
+        name = "Untitled";
+    QString path, before;
+    for (int copy = 1; path.isEmpty(); ++copy) {
+        if (copy > 100)
+            return false;
+        const QString candidate = folder + '/' + name + (copy > 1 ? QString(" (%1)").arg(copy) : QString()) + ".md";
+        QFile file(candidate);
+        if (!file.exists() && !QFileInfo(candidate).isSymLink()) {
+            // Nothing to say of a book without marks.
+            if (highlights.isEmpty() && bookmarks.isEmpty())
+                return true;
+            path = candidate;
+        } else if (file.open(QIODevice::ReadOnly)) {
+            const QString text = QString::fromUtf8(file.readAll());
+            const qsizetype end = text.indexOf("\n---\n");
+            const qsizetype at = text.indexOf(mark);
+            if (text.startsWith("---\n") && at > 0 && at < end && text.contains(own)) {
+                path = candidate;
+                before = text;
+            }
+        }
+    }
+    const auto quoted = [](QString value) {
+        return '"' + value.simplified().replace('\\', "\\\\").replace('"', "\\\"") + '"';
+    };
+    QString text = "---\ntitle: " + quoted(book.title);
+    if (!book.author.isEmpty())
+        text += "\nauthor: " + quoted(book.author);
+    text += mark + "---\n\n" + book.notesMarkdown(highlights, bookmarks) + '\n' + own;
+    text += before.isEmpty() ? QString("\n") : before.mid(before.indexOf(own) + own.size());
+    if (text == before)
+        return true;
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(text.toUtf8()) >= 0 && file.commit();
+}
+
+void Backend::setLibraryCollection(const QString &name) {
+    if (name == m_libraryCollection || (!name.isEmpty() && !m_collections.contains(name)))
+        return;
+    m_libraryCollection = name;
+    emit collectionsChanged();
+    scheduleSave();
+}
+
+bool Backend::addCollection(const QString &asked, int at) {
+    const QString name = asked.simplified().left(60);
+    if (name.isEmpty() || m_collections.contains(name, Qt::CaseInsensitive))
+        return false;
+    m_collections.insert(at < 0 || at > m_collections.size() ? m_collections.size() : at, name);
+    emit collectionsChanged();
+    scheduleSave();
+    return true;
+}
+
+bool Backend::renameCollection(const QString &from, const QString &asked) {
+    const QString to = asked.simplified().left(60);
+    const qsizetype at = m_collections.indexOf(from);
+    if (at < 0 || to.isEmpty())
+        return false;
+    // The same name in other capitals is no other's.
+    for (qsizetype i = 0; i < m_collections.size(); ++i)
+        if (i != at && m_collections[i].compare(to, Qt::CaseInsensitive) == 0)
+            return false;
+    m_collections[at] = to;
+    for (Entry &entry : m_library)
+        for (QString &name : entry.collections)
+            if (name == from)
+                name = to;
+    if (m_libraryCollection == from)
+        m_libraryCollection = to;
+    libraryEdited();
+    emit collectionsChanged();
+    scheduleSave();
+    return true;
+}
+
+void Backend::removeCollection(const QString &name) {
+    if (!m_collections.removeOne(name))
+        return;
+    for (Entry &entry : m_library)
+        entry.collections.removeAll(name);
+    if (m_libraryCollection == name)
+        m_libraryCollection.clear();
+    libraryEdited();
+    emit collectionsChanged();
+    scheduleSave();
+}
+
+void Backend::setInCollection(const QString &path, const QString &name, bool in) {
+    if (!m_collections.contains(name))
+        return;
+    for (Entry &entry : m_library)
+        if (entry.path == path && entry.collections.contains(name) != in) {
+            if (in)
+                entry.collections << name;
+            else
+                entry.collections.removeAll(name);
+            libraryEdited();
+            scheduleSave();
+        }
 }
 
 QVariantMap Backend::readingStats() const {
     const QDate today = QDate::currentDate();
     double week = 0;
-    for (int day = 0; day < 7; ++day)
-        week += m_readingDays.value(today.addDays(-day).toString(Qt::ISODate));
+    QVariantList days;
+    for (int back = 6; back >= 0; --back) {
+        const QDate day = today.addDays(-back);
+        const double seconds = m_readingDays.value(day.toString(Qt::ISODate));
+        week += seconds;
+        // Sunday is 0, as QML's locale counts them.
+        days << QVariantMap{{"weekday", day.dayOfWeek() % 7}, {"minutes", int(seconds / 60)}, {"met", goalMet(day)}};
+    }
     int finished = 0;
     for (const Entry &entry : m_library)
         if (entry.finished && entry.finishedAt > 0
@@ -693,6 +930,10 @@ QVariantMap Backend::readingStats() const {
             ++finished;
     return {{"today", int(m_readingDays.value(today.toString(Qt::ISODate)) / 60)},
             {"week", int(week / 60)},
+            {"goal", m_dailyGoal},
+            {"met", goalMet(today)},
+            {"streak", streak()},
+            {"days", days},
             {"finishedThisYear", finished}};
 }
 
@@ -746,10 +987,11 @@ void Backend::setTextScale(double scale) {
 }
 
 void Backend::setTintPages(bool tint) {
-    if (tint == m_tintPages)
+    bool &kept = m_book && m_book->kind == Book::Kind::Comic ? m_tintComics : m_tintPages;
+    if (tint == kept)
         return;
-    m_tintPages = tint;
-    emit settingsChanged();
+    kept = tint;
+    emit tintChanged();
     scheduleSave();
 }
 
@@ -791,8 +1033,50 @@ void Backend::setLibraryHidden(const QStringList &hidden) {
     scheduleSave();
 }
 
+bool Backend::isTypeface(const QString &value) {
+    return typefaces().contains(value) || (!value.isEmpty() && QFontDatabase::hasFamily(value));
+}
+
+QString Backend::typefaceFamily() const {
+    // Noto comes with Omarchy; elsewhere fontconfig finds the nearest.
+    return m_typeface == "serif" ? "Noto Serif" : m_typeface == "sans" ? "Noto Sans" : m_typeface;
+}
+
+// Whether a font has the letters of a script Qt has no name for, and so
+// tells from one of symbols by nothing but its characters.
+static bool hasLetters(const QString &family) {
+    // A letter each of the scripts written today, as Unicode lists them.
+    static constexpr char32_t letters[] = {
+        0x0A95, 0x0A15, 0x0B15, 0x0787, 0x0712, 0x07CA, 0x0840, 0x0800, // Gujarati, Gurmukhi, Odia, Thaana, Syriac, N'Ko, Mandaic, Samaritan
+        0x1200, 0x13A0, 0x1401, 0x1820, 0x2D30, 0x2C80, 0x3105, 0xA000, // Ethiopic, Cherokee, Syllabics, Mongolian, Tifinagh, Coptic, Bopomofo, Yi
+        0x1703, 0x1723, 0x1743, 0x1763, 0x1900, 0x1950, 0x1980, 0x1A00, // Tagalog, Hanunoo, Buhid, Tagbanwa, Limbu, Tai Le, New Tai Lue, Buginese
+        0x1A20, 0x1B05, 0x1B83, 0x1BC0, 0x1C00, 0x1C5A, 0xA4D0, 0xA500, // Tai Tham, Balinese, Sundanese, Batak, Lepcha, Ol Chiki, Lisu, Vai
+        0xA6A0, 0xA800, 0xA882, 0xA90A, 0xA930, 0xA984, 0xAA00, 0xAA80, // Bamum, Syloti Nagri, Saurashtra, Kayah Li, Rejang, Javanese, Cham, Tai Viet
+        0xABC0, 0x104B0, 0x10D00, 0x110D0, 0x11103, 0x11400, 0x118A0,   // Meetei Mayek, Osage, Rohingya, Sora Sompeng, Chakma, Newa, Warang Citi
+        0x16A40, 0x16B00, 0x16F00, 0x1E100, 0x1E2C0, 0x1E800, 0x1E900,  // Mro, Pahawh Hmong, Miao, Nyiakeng, Wancho, Mende, Adlam
+    };
+    const QRawFont font = QRawFont::fromFont(QFont(family));
+    return font.isValid() && std::any_of(std::begin(letters), std::end(letters),
+                                         [&](char32_t letter) { return font.supportsCharacter(uint(letter)); });
+}
+
+QStringList Backend::fontFamilies() const {
+    QStringList families;
+    for (const QString &family : QFontDatabase::families()) {
+        // Not the bitmap fonts, which don't scale, nor those of symbols alone.
+        if (QFontDatabase::isPrivateFamily(family) || !QFontDatabase::isSmoothlyScalable(family))
+            continue;
+        const auto systems = QFontDatabase::writingSystems(family);
+        if (std::any_of(systems.begin(), systems.end(), [](auto system) { return system != QFontDatabase::Symbol; })
+            || hasLetters(family))
+            families << family;
+    }
+    families.sort(Qt::CaseInsensitive);
+    return families;
+}
+
 void Backend::setTypeface(const QString &typeface) {
-    if (typeface == m_typeface || !typefaces().contains(typeface))
+    if (typeface == m_typeface || !isTypeface(typeface))
         return;
     m_typeface = typeface;
     emit settingsChanged();
@@ -833,10 +1117,11 @@ int Backend::pageStep(int page) const {
 }
 
 void Backend::setSpread(bool spread) {
-    if (spread == m_spread)
+    bool &kept = m_book && !m_book->paged() ? m_spreadText : m_spread;
+    if (spread == kept)
         return;
-    m_spread = spread;
-    emit settingsChanged();
+    kept = spread;
+    emit spreadChanged();
     updateSpread();
     scheduleSave();
 }
@@ -994,6 +1279,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     qint64 added = 0;
     QString tone, toneOf;
     double edge = -1, edgeSpread = 0;
+    QStringList collections;
     const auto it = std::find_if(m_library.begin(), m_library.end(),
                                  [&](const Entry &entry) { return entry.path == m_book->path; });
     // Its length as the open book counts it.
@@ -1010,6 +1296,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         toneOf = it->toneOf;
         edge = it->edge;
         edgeSpread = it->edgeSpread;
+        collections = it->collections;
         m_library.erase(it);
     }
     const QString stamp = fileStamp(m_book->path);
@@ -1020,15 +1307,17 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
                             m_book->series, m_book->seriesIndex, stamp, m_book->length(), stamp});
     m_library.first().edge = edge;
     m_library.first().edgeSpread = edgeSpread;
+    m_library.first().collections = collections;
     if (m_book->encrypted)
         m_library.first().encryptedOf = stamp;
     // Enough to find any recent book again without the list becoming an
     // archive; books in a watched folder stay whatever their age, and so
-    // does one with highlights or bookmarks, which would go with it.
+    // does one with highlights or bookmarks, which would go with it, or in a collection.
     int opened = 0;
     for (qsizetype i = 0; i < m_library.size(); ++i)
         if (m_library[i].opened > 0 && ++opened > maxOpened && m_library[i].added == 0
-            && m_library[i].highlights.isEmpty() && m_library[i].bookmarks.isEmpty())
+            && m_library[i].highlights.isEmpty() && m_library[i].bookmarks.isEmpty()
+            && m_library[i].collections.isEmpty())
             m_library.removeAt(i--);
     saveCover(m_book);
     // Ready for a search before one is asked for; and, from the same text,

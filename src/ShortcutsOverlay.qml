@@ -23,6 +23,7 @@ Popup {
             { keys: "S", action: qsTr("Reading settings: typeface, spacing, column") },
             { keys: "P", action: qsTr("Show time left, the page, or the percent read") },
             { keys: "A", action: qsTr("Change how pages turn") },
+            { keys: "D", action: qsTr("One page or two, side by side") },
             { keys: "+  −  0", action: qsTr("Larger, smaller, or reset text and pages") },
             { keys: "F", action: qsTr("Full screen") } ] },
         { title: qsTr("Finding your way"), keys: [
@@ -39,9 +40,9 @@ Popup {
             { keys: "Ctrl+C", action: qsTr("Copy the selected words") },
             { keys: "Delete", action: qsTr("Remove the selected mark, or just the note in Notes") },
             { keys: "Ctrl+Z", action: qsTr("Undo a removal in the notebook") },
-            { keys: "C", action: qsTr("In the notebook: copy it all as Markdown") } ] },
+            { keys: "C  E", action: qsTr("In the notebook: copy it all as Markdown, or save notes to a folder") } ] },
         { title: qsTr("Comics and PDFs"), keys: [
-            { keys: "D  W  I", action: qsTr("Two pages, fit to the width, tint like the theme") },
+            { keys: "W  I", action: qsTr("Fit to the width; pages in the theme's colors") },
             { keys: "C", action: qsTr("Trim the white margins of a PDF's or comic's pages") },
             { keys: "V", action: qsTr("Read a comic panel by panel, or whole pages") },
             { keys: "R", action: qsTr("Read a comic or PDF right to left, as manga, or left to right") },
@@ -58,6 +59,8 @@ Popup {
             { keys: "S", action: qsTr("Change the sort order") },
             { keys: "Tab", action: qsTr("Filter by reading progress") },
             { keys: "T", action: qsTr("Library: books, comics or documents, when it holds more than one") },
+            { keys: "C", action: qsTr("Library: your collections, and the chosen book in them") },
+            { keys: "G", action: qsTr("Library: the daily reading goal") },
             { keys: "L", action: qsTr("Shelf: how the spines look") },
             { keys: "-  +  0  Z", action: qsTr("Shelf: a shelf more in view or a shelf fewer, the usual, or every shelf") },
             { keys: "M", action: qsTr("Library: mark a book finished, or not") },

@@ -13,8 +13,11 @@ public:
     virtual ~FilePicker() = default;
 
     virtual void openDocument() = 0;
+    // A folder to save notes in.
+    virtual void chooseFolder() = 0;
 
 signals:
     void openSelected(const QUrl &url);
+    void folderSelected(const QUrl &url);
     void failed(const QString &message);
 };
