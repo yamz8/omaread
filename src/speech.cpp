@@ -218,6 +218,35 @@ float hush(QList<float> levels) {
     return std::max(0.0015f, *loud * 0.05f);
 }
 
+// A chapter's number is said as one: "VII" alone is read out as "Roman seven".
+void sayNumeral(Piece *heading) {
+    static const QRegularExpression numbered(
+        "^(?:(?:chapter|part|book|volume|act|scene|canto|section|letter)\\s+)?((C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3}))\\.?$");
+    static const QRegularExpression named("^(chapter|part|book|volume|act|scene|canto|section|letter)\\b", QRegularExpression::CaseInsensitiveOption);
+    // The word before it in any case, the numeral in capitals only.
+    QString said = heading->say;
+    if (const auto name = named.match(said); name.hasMatch())
+        said.replace(0, name.capturedLength(), name.captured().toLower());
+    const auto match = numbered.match(said);
+    const QString numeral = match.captured(1);
+    // "C" or "L" alone is a letter, as over the names in an index.
+    if (numeral.isEmpty() || numeral == "C" || numeral == "L")
+        return;
+    int number = 0, before = 0;
+    for (qsizetype i = numeral.size() - 1; i >= 0; --i) {
+        const QChar c = numeral[i];
+        const int value = c == u'C' ? 100 : c == u'L' ? 50 : c == u'X' ? 10 : c == u'V' ? 5 : 1;
+        number += value < before ? -value : value;
+        before = std::max(before, value);
+    }
+    Word &word = heading->words.last();
+    const QString digits = QString::number(number);
+    const int from = int(match.capturedStart(1));
+    heading->say.replace(from, numeral.size(), digits);
+    word.from = from;
+    word.to = int(heading->say.size());
+}
+
 } // namespace
 
 QList<Piece> split(const QString &text, const QList<Skip> &skips) {
@@ -266,6 +295,8 @@ QList<Piece> split(const QString &text, const QList<Skip> &skips) {
             if (!ended && last.say.back().isLetterOrNumber())
                 last.say += '.';
             last.rest = ended ? 480 : 750;
+            if (sentences.size() == 1)
+                sayNumeral(&last);
         }
         for (const Piece &sentence : std::as_const(sentences))
             shorten(sentence, &pieces);

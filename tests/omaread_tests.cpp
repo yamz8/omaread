@@ -677,13 +677,13 @@ private slots:
     void initTestCase(){ QQuickStyle::setStyle("Material"); }
 
     void speechIsCutIntoSentences() {
-        const QString text = QString::fromUtf8("CHAPTER I\u2029He met Mr. Smith in S. Place.\u00a0“What?” he asked. It was I. He left—quickly.1 The\u00adend");
+        const QString text = QString::fromUtf8("THE GARRET\u2029He met Mr. Smith in S. Place.\u00a0“What?” he asked. It was I. He left—quickly.1 The\u00adend");
         const int note = int(text.indexOf("1 The"));
         const auto pieces = Speech::split(text, {{note, note + 1}});
         QStringList said;
         for (const auto &piece : pieces)
             said << piece.say;
-        QCOMPARE(said, QStringList({"CHAPTER I.", "He met Mr. Smith in S. Place.", QString::fromUtf8("“What?” he asked."), "It was I.",
+        QCOMPARE(said, QStringList({"THE GARRET.", "He met Mr. Smith in S. Place.", QString::fromUtf8("“What?” he asked."), "It was I.",
                                     QString::fromUtf8("He left—quickly."), "Theend."}));
         // Every word stands in the text where it says it does.
         for (const auto &piece : pieces)
@@ -694,6 +694,29 @@ private slots:
         // Longer rests after a heading and a paragraph than between sentences.
         QVERIFY(pieces[0].rest > pieces[1].rest);
         QVERIFY(Speech::split("  \u2029\ufffc * * *").isEmpty());
+    }
+
+    void chapterNumbersAreSaidAsNumbers() {
+        const auto said = [](const QString &text) {
+            const auto pieces = Speech::split(text);
+            return pieces.isEmpty() ? QString() : pieces.first().say;
+        };
+        QCOMPARE(said("VII"), QString("7."));
+        QCOMPARE(said("I"), QString("1."));
+        QCOMPARE(said("XLIX."), QString("49."));
+        QCOMPARE(said("CHAPTER XIV"), QString("CHAPTER 14."));
+        QCOMPARE(said("Part II"), QString("Part 2."));
+        // Not a chapter's number.
+        QCOMPARE(said("Henry VIII"), QString("Henry VIII."));
+        QCOMPARE(said("I went out."), QString("I went out."));
+        QCOMPARE(said("C"), QString("C."));
+        QCOMPARE(said("IIII"), QString("IIII."));
+        // The mark still falls on the numeral as printed.
+        const auto piece = Speech::split("Chapter VII").first();
+        QCOMPARE(piece.words.size(), 2);
+        QCOMPARE(piece.words[1].start, 8);
+        QCOMPARE(piece.words[1].end, 11);
+        QCOMPARE(piece.say.mid(piece.words[1].from), QString("7."));
     }
 
     void longSentencesAreSaidInParts() {
