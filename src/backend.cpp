@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QProcess>
+#include <QRawFont>
 #include <QRegularExpression>
 #include <QQuickTextDocument>
 #include <QSaveFile>
@@ -1041,6 +1042,24 @@ QString Backend::typefaceFamily() const {
     return m_typeface == "serif" ? "Noto Serif" : m_typeface == "sans" ? "Noto Sans" : m_typeface;
 }
 
+// Whether a font has the letters of a script Qt has no name for, and so
+// tells from one of symbols by nothing but its characters.
+static bool hasLetters(const QString &family) {
+    // A letter each of the scripts written today, as Unicode lists them.
+    static constexpr char32_t letters[] = {
+        0x0A95, 0x0A15, 0x0B15, 0x0787, 0x0712, 0x07CA, 0x0840, 0x0800, // Gujarati, Gurmukhi, Odia, Thaana, Syriac, N'Ko, Mandaic, Samaritan
+        0x1200, 0x13A0, 0x1401, 0x1820, 0x2D30, 0x2C80, 0x3105, 0xA000, // Ethiopic, Cherokee, Syllabics, Mongolian, Tifinagh, Coptic, Bopomofo, Yi
+        0x1703, 0x1723, 0x1743, 0x1763, 0x1900, 0x1950, 0x1980, 0x1A00, // Tagalog, Hanunoo, Buhid, Tagbanwa, Limbu, Tai Le, New Tai Lue, Buginese
+        0x1A20, 0x1B05, 0x1B83, 0x1BC0, 0x1C00, 0x1C5A, 0xA4D0, 0xA500, // Tai Tham, Balinese, Sundanese, Batak, Lepcha, Ol Chiki, Lisu, Vai
+        0xA6A0, 0xA800, 0xA882, 0xA90A, 0xA930, 0xA984, 0xAA00, 0xAA80, // Bamum, Syloti Nagri, Saurashtra, Kayah Li, Rejang, Javanese, Cham, Tai Viet
+        0xABC0, 0x104B0, 0x10D00, 0x110D0, 0x11103, 0x11400, 0x118A0,   // Meetei Mayek, Osage, Rohingya, Sora Sompeng, Chakma, Newa, Warang Citi
+        0x16A40, 0x16B00, 0x16F00, 0x1E100, 0x1E2C0, 0x1E800, 0x1E900,  // Mro, Pahawh Hmong, Miao, Nyiakeng, Wancho, Mende, Adlam
+    };
+    const QRawFont font = QRawFont::fromFont(QFont(family));
+    return font.isValid() && std::any_of(std::begin(letters), std::end(letters),
+                                         [&](char32_t letter) { return font.supportsCharacter(uint(letter)); });
+}
+
 QStringList Backend::fontFamilies() const {
     QStringList families;
     for (const QString &family : QFontDatabase::families()) {
@@ -1048,7 +1067,8 @@ QStringList Backend::fontFamilies() const {
         if (QFontDatabase::isPrivateFamily(family) || !QFontDatabase::isSmoothlyScalable(family))
             continue;
         const auto systems = QFontDatabase::writingSystems(family);
-        if (std::any_of(systems.begin(), systems.end(), [](auto system) { return system != QFontDatabase::Symbol; }))
+        if (std::any_of(systems.begin(), systems.end(), [](auto system) { return system != QFontDatabase::Symbol; })
+            || hasLetters(family))
             families << family;
     }
     families.sort(Qt::CaseInsensitive);

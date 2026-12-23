@@ -8,8 +8,14 @@ import QtQuick.Layouts
 // a setting, Left and Right change it, and S or Escape close it.
 Popup {
     id: settings
-    // The page has the keys again, not whatever had them before.
-    onClosed: { picking = false; if (backend.open) win.giveKeysBack() }
+    // A font only tried goes back to the one before, as with Escape. The page
+    // has the keys again, not whatever had them before.
+    onClosed: {
+        if (picking)
+            dropFont()
+        if (backend.open)
+            win.giveKeysBack()
+    }
     objectName: "settings"
     // There and gone at once, as in Plain and Folio.
     enter: Transition {}
@@ -80,6 +86,21 @@ Popup {
             return
         backend.typeface = found[index]
         leaveFonts()
+    }
+    function dropFont() {
+        backend.typeface = typefaceBefore
+        leaveFonts()
+    }
+    // The first match is tried as the words change; with none of them, or none
+    // like them, the page is back in the font it had.
+    function searchFonts() {
+        fontList.positionViewAtBeginning()
+        if (fontSearch.text.trim() !== "" && found.length > 0)
+            return tryFont(0)
+        fontTrial.stop()
+        backend.typeface = typefaceBefore
+        fontList.currentIndex = Math.max(0, found.indexOf(backend.typefaceFamily))
+        fontList.positionViewAtIndex(fontList.currentIndex, ListView.Center)
     }
     function leaveFonts() {
         fontTrial.stop()
@@ -237,12 +258,12 @@ Popup {
                 objectName: "fontSearch"
                 Layout.fillWidth: true
                 placeholder: qsTr("Search fonts")
-                onTextEdited: { fontTrial.stop(); fontList.currentIndex = 0; fontList.positionViewAtBeginning() }
+                onTextEdited: settings.searchFonts()
                 Keys.onUpPressed: settings.tryFont(fontList.currentIndex - 1)
                 Keys.onDownPressed: settings.tryFont(fontList.currentIndex + 1)
                 Keys.onReturnPressed: settings.keepFont(fontList.currentIndex)
                 Keys.onEnterPressed: settings.keepFont(fontList.currentIndex)
-                Keys.onEscapePressed: { fontTrial.stop(); backend.typeface = settings.typefaceBefore; settings.leaveFonts() }
+                Keys.onEscapePressed: settings.dropFont()
                 Keys.onPressed: event => {
                     if (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown)
                         return

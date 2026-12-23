@@ -2205,6 +2205,95 @@ private slots:
         QCOMPARE(again.typeface(), family);
     }
 
+    void fontsOfEveryLivingScriptAreListed() {
+        QTemporaryDir state;
+        FakePicker picker;
+        Backend backend(state.path(), &picker);
+        const QStringList all = QFontDatabase::families(), listed = backend.fontFamilies();
+        int seen = 0;
+        for (const char *family : {"Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Sans Thaana",
+                                   "Noto Sans Cherokee", "Noto Serif Ethiopic"})
+            if (all.contains(family)) {
+                ++seen;
+                QVERIFY2(listed.contains(family), family);
+            }
+        for (const char *family : {"Material Symbols Outlined", "Noto Sans Symbols 2", "Noto Color Emoji"})
+            QVERIFY2(!listed.contains(family), family);
+        if (seen == 0)
+            QSKIP("none of these fonts are installed");
+    }
+
+    void windowDropsAFontOnlyTried() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        if (backend.fontFamilies().size() < 3)
+            QSKIP("too few fonts installed");
+        QQmlApplicationEngine engine;
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.openFile(writeText(files.filePath("story.md"), "# Story\n\nWords.\n"));
+        QTRY_VERIFY(backend.isOpen());
+        QObject *settings = window->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        const auto pick = [&] {
+            QTest::keyClick(window, Qt::Key_S);
+            QTest::keyClick(window, Qt::Key_Right);
+            QTest::keyClick(window, Qt::Key_Right);
+            return settings->property("picking").toBool();
+        };
+        // Again if need be: Qt passes over a click outside a panel that has only
+        // just opened, for longer on a busy machine.
+        const auto clickAway = [&](bool afterAnArrow) {
+            for (int i = 0; i < 50 && settings->property("visible").toBool(); ++i) {
+                if (afterAnArrow)
+                    QTest::keyClick(window, Qt::Key_Up);
+                QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, 60));
+                QTest::qWait(60);
+            }
+            return !settings->property("visible").toBool();
+        };
+        QVERIFY(pick());
+        // Ctrl+F doesn't open the find bar behind the fonts.
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QVERIFY(!window->property("finding").toBool());
+        // A click on the page right after an arrow puts back the font before,
+        // and that arrow's font doesn't come after it.
+        QVERIFY(clickAway(true));
+        QTest::qWait(200);
+        QCOMPARE(backend.typeface(), QString("sans"));
+        // The search has let go of the keys: the settings have them.
+        QTest::keyClick(window, Qt::Key_S);
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(settings->property("row").toInt(), 1);
+        QTest::qWait(200);
+        QCOMPARE(backend.typeface(), QString("sans"));
+        QTest::keyClick(window, Qt::Key_S);
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // The first match is tried as it's typed, and gone when it's cleared.
+        QTest::keyClick(window, Qt::Key_S);
+        QTest::keyClick(window, Qt::Key_Right);
+        QVERIFY(settings->property("picking").toBool());
+        const QString name = backend.fontFamilies().constFirst();
+        for (const QChar letter : name)
+            QTest::keyClick(window, letter.toLatin1());
+        const QString first = settings->property("found").toStringList().value(0);
+        QTRY_COMPARE(backend.typeface(), first);
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Backspace);
+        QTRY_COMPARE(backend.typeface(), QString("sans"));
+        for (const QChar letter : name)
+            QTest::keyClick(window, letter.toLatin1());
+        QTRY_COMPARE(backend.typeface(), first);
+        QVERIFY(clickAway(false));
+        QCOMPARE(backend.typeface(), QString("sans"));
+    }
+
     void backendRemembersTheTypesHidden() {
         QTemporaryDir state;
         FakePicker picker;
