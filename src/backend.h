@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QDate>
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QObject>
@@ -85,9 +86,12 @@ class Backend : public QObject {
     Q_PROPERTY(int readingSize READ readingSize WRITE setReadingSize NOTIFY readingWidthChanged)
     // The reading text's size as a multiple of the desktop's text size.
     Q_PROPERTY(double textScale READ textScale WRITE setTextScale NOTIFY settingsChanged)
-    Q_PROPERTY(bool tintPages READ tintPages WRITE setTintPages NOTIFY settingsChanged)
+    // Pages in the theme's colors: kept for PDFs and for comics apart, and
+    // here for the kind of book open.
+    Q_PROPERTY(bool tintPages READ tintPages WRITE setTintPages NOTIFY tintChanged)
     // Two pages side by side, as a printed book or comic opens.
-    Q_PROPERTY(bool spread READ spread WRITE setSpread NOTIFY settingsChanged)
+    // Kept for PDFs and comics and for flowing books apart, as the tint is.
+    Q_PROPERTY(bool spread READ spread WRITE setSpread NOTIFY spreadChanged)
     Q_PROPERTY(bool panelView READ panelView WRITE setPanelView NOTIFY sectionChanged)
     Q_PROPERTY(int step READ step NOTIFY sectionChanged)
     Q_PROPERTY(int stepBack READ stepBack NOTIFY sectionChanged)
@@ -129,7 +133,16 @@ class Backend : public QObject {
     Q_PROPERTY(bool canUndoRemoval READ canUndoRemoval NOTIFY notebookChanged)
     // Time spent reading, today and these last seven days, in minutes, and
     // the books finished this year: {today, week, finishedThisYear}.
+    // With the daily goal: {goal, met, streak} and the last seven days, each
+    // {weekday, minutes, met}, today last.
     Q_PROPERTY(QVariantMap readingStats READ readingStats NOTIFY statsChanged)
+    // Minutes to read each day; 0 for no goal.
+    Q_PROPERTY(int dailyGoal READ dailyGoal WRITE setDailyGoal NOTIFY statsChanged)
+    // Where each book's highlights and notes are saved as Markdown; empty for nowhere.
+    Q_PROPERTY(QString notesFolder READ notesFolder WRITE setNotesFolder NOTIFY notesFolderChanged)
+    // The reader's own groups of books, by name, and the one the library shows; empty for every book.
+    Q_PROPERTY(QStringList collections READ collections NOTIFY collectionsChanged)
+    Q_PROPERTY(QString libraryCollection READ libraryCollection WRITE setLibraryCollection NOTIFY collectionsChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY historyChanged)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
     Q_PROPERTY(int minutesLeftInChapter READ minutesLeftInChapter NOTIFY positionChanged)
@@ -227,11 +240,11 @@ public:
     void setReadingWidth(int width);
     double textScale() const { return m_textScale; }
     void setTextScale(double scale);
-    bool tintPages() const { return m_tintPages; }
+    bool tintPages() const { return m_book && m_book->kind == Book::Kind::Comic ? m_tintComics : m_tintPages; }
     void setTintPages(bool tint);
     // The color an EPUB's ink images are drawn in: the theme's text color.
     void setInk(const QColor &ink);
-    bool spread() const { return m_spread; }
+    bool spread() const { return m_book && !m_book->paged() ? m_spreadText : m_spread; }
     void setSpread(bool spread);
     bool panelView() const { return m_panelView; }
     void setPanelView(bool enabled);
@@ -269,6 +282,21 @@ public:
     // open while away counts five minutes at most.
     Q_INVOKABLE void noteTimeRead(double seconds);
     QVariantMap readingStats() const;
+    int dailyGoal() const { return m_dailyGoal; }
+    void setDailyGoal(int minutes);
+    QString notesFolder() const { return m_notesFolder; }
+    // Saves every book's notes there, and from then on each as it changes.
+    void setNotesFolder(const QString &folder);
+    Q_INVOKABLE void pickNotesFolder();
+    QStringList collections() const { return m_collections; }
+    QString libraryCollection() const { return m_libraryCollection; }
+    void setLibraryCollection(const QString &name);
+    // Each says whether it was done: a name is some words, and no other's.
+    Q_INVOKABLE bool addCollection(const QString &name, int at = -1);
+    Q_INVOKABLE bool renameCollection(const QString &from, const QString &to);
+    // The books in it stay in the library.
+    Q_INVOKABLE void removeCollection(const QString &name);
+    Q_INVOKABLE void setInCollection(const QString &path, const QString &name, bool in);
     QString progressShows() const { return m_progressShows; }
     void setProgressShows(const QString &shows);
     static QStringList progressModes() { return {"chapter", "book", "page", "percent", "none"}; }
@@ -469,6 +497,12 @@ signals:
     // The book open was just read to its end.
     void bookFinished();
     void statsChanged();
+    void tintChanged();
+    void spreadChanged();
+    // The day's goal was just met, for so many days in a row.
+    void goalReached(int streak);
+    void notesFolderChanged();
+    void collectionsChanged();
     void targetChanged();
     void searchChanged();
     void hitChanged();
@@ -476,7 +510,7 @@ signals:
     void settingsChanged();
 
 private:
-    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Protected, Picker, Unsaved, LibraryUnreadable };
+    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Protected, Picker, Unsaved, LibraryUnreadable, Notes };
     struct Entry {
         QString path, title, author, kind;
         int section = 0, sections = 0;
@@ -516,6 +550,8 @@ private:
         // An encrypted PDF deliberately has no cover. Only check it again
         // when the file changes.
         QString encryptedOf = {};
+        // The collections it is in, by name.
+        QStringList collections = {};
     };
     struct Loaded {
         std::shared_ptr<Book> book;
@@ -652,6 +688,18 @@ private:
     int m_readingSize = 18;
     double m_textScale = defaultTextScale;
     bool m_tintPages = false;
+    bool m_tintComics = false;
+    int m_dailyGoal = 0;
+    bool goalMet(const QDate &day) const;
+    int streak() const;
+    QString m_notesFolder;
+    // The open book's marks have changed since its notes were last saved.
+    bool m_notesChanged = false;
+    void saveNotes();
+    static bool writeNotes(const QString &folder, const Book &book, const QList<Highlight> &highlights,
+                           const QList<Bookmark> &bookmarks);
+    QStringList m_collections;
+    QString m_libraryCollection;
     // A book reads best in a serif, as printed books are set.
     double m_wordsPerMinute = defaultWordsPerMinute;
     QString m_progressShows = "chapter";
@@ -667,6 +715,7 @@ private:
     QString m_columnWidth = "medium";
     bool m_justify = false;
     bool m_spread = false;
+    bool m_spreadText = false;
     bool m_panelView = false;
     // As on a Kindle, pages change at once until the reader picks a turn.
     QString m_transition = "none";

@@ -30,13 +30,13 @@ Like a printed book's running head, the footer names the part and chapter, "Part
 
 ## Highlights and notes
 
-Choose words with the mouse, or drag across a PDF's page, to highlight them in one of four colors, write a note on them, copy them, or look them up in a dictionary installed on the computer (`sdcv` or `dictd`). Resting the pointer on a highlight with a note shows the note, in the same card as a footnote's. `B` bookmarks the page. The notebook (`Ctrl+N`) lists every bookmark, highlight and note in reading order, and `C` there copies them all as Markdown; `omaread highlights book.epub` prints them, bookmarks included.
+Choose words with the mouse, or drag across a PDF's page, to highlight them in one of four colors, write a note on them, copy them, or look them up in a dictionary installed on the computer (`sdcv` or `dictd`). Resting the pointer on a highlight with a note shows the note, in the same card as a footnote's. `B` bookmarks the page. The notebook (`Ctrl+N`) lists every bookmark, highlight and note in reading order, and `C` there copies them all as Markdown; `E` there chooses a folder to keep them in, one Markdown file a book, written again as you mark, with whatever you add under its last line left alone; `omaread highlights book.epub` prints them, bookmarks included.
 
 ## The library
 
 Use the arrow keys to choose a book. Its title and author appear briefly at the bottom of the window. Hold the mouse button or `Space` to turn the book toward you. Click or press `Enter` to open it.
 
-The library stands every book you've opened on a shelf, by its spine, the one you read last first, and opens each at the place you stopped. `S` orders it by title, author or progress, `Tab` shows only the books you're reading, haven't started or have finished, `T` shows only its books, its comics or its documents when it holds more than one of those, and the order's menu shows or hides each, `/` searches titles and authors, and `V` goes round the shelf, the books turned with their covers out, a grid of covers with how far you've read, and a list. `L` changes how the spines look. `-` shows a shelf more at once and `+` a shelf fewer, down to one with its books large, `0` as many as usually stand in the window; it's the books' size that is kept, so a larger window shows more shelves of them, `Ctrl` with the wheel or a pinch do the same, and `Z` steps back until every shelf is in view, where a book chosen, or `Z` again, goes back up to it. A right click on the shelf has all of it in a menu. A book is marked finished when you reach its end, and `M` marks one by hand. Books you put in `~/Books` join the library by themselves. Beside its name: the time you've read today and this week, and the books finished this year.
+The library stands every book you've opened on a shelf, by its spine, the one you read last first, and opens each at the place you stopped. `S` orders it by title, author or progress, `Tab` shows only the books you're reading, haven't started or have finished, `T` shows only its books, its comics or its documents when it holds more than one of those, and the order's menu shows or hides each, `/` searches titles and authors, and `V` goes round the shelf, the books turned with their covers out, a grid of covers with how far you've read, and a list. `L` changes how the spines look. `-` shows a shelf more at once and `+` a shelf fewer, down to one with its books large, `0` as many as usually stand in the window; it's the books' size that is kept, so a larger window shows more shelves of them, `Ctrl` with the wheel or a pinch do the same, and `Z` steps back until every shelf is in view, where a book chosen, or `Z` again, goes back up to it. A right click on the shelf has all of it in a menu. A book is marked finished when you reach its end, and `M` marks one by hand. Books you put in `~/Books` join the library by themselves. Beside its name: the time you've read today and this week, and the books finished this year. `G` sets a daily reading goal, and shows the last seven days against it and how many in a row it was met. `C` keeps collections of your own: `Space` puts the chosen book in one or takes it out, `Enter` shows only that collection, and `Esc` in the library goes back to every book.
 
 The library lives in `~/.local/state/omaread/library.json`, and covers are kept small in `~/.cache/omaread/covers`. Omaread skips covers for encrypted PDFs. Highlights and notes you choose to keep, including quoted text, are saved in the library.
 
@@ -44,7 +44,7 @@ If Omaread can't read the library file, it warns you and leaves the file alone. 
 
 ## Comics and PDFs
 
-Pages can be shown two side by side (`D`), fitted to the width (`W`), tinted to the theme (`I`), and trimmed of their white margins (`C`); `Ctrl` with the scroll wheel, or a pinch, zooms around the pointer. `V` reads a comic panel by panel, each one zoomed to fill the window with the rest of the page dimmed. A manga is read right to left when its `ComicInfo.xml` says so, and `R` changes it for any book. A PDF locked with a password asks for it, and never keeps it.
+Pages can be shown two side by side (`D`, in an EPUB or text too, where the window is wide enough), fitted to the width (`W`), shown in the theme's colors (`I`, or the disc in the footer; a PDF's photographs keep their own), and trimmed of their white margins (`C`); `Ctrl` with the scroll wheel, or a pinch, zooms around the pointer. `V` reads a comic panel by panel, each one zoomed to fill the window with the rest of the page dimmed. A manga is read right to left when its `ComicInfo.xml` says so, and `R` changes it for any book. A PDF locked with a password asks for it, and never keeps it.
 
 ## Commands
 
@@ -89,7 +89,8 @@ omaread skill install               # teach coding agents to use these commands
 
 | Comics and PDFs | |
 | --- | --- |
-| `D` `W` `I` | Two pages side by side, fit to the width, tint like the theme |
+| `D` | One page or two, side by side |
+| `W` `I` | Fit to the width; pages in the theme's colors |
 | `C` | Trim the white margins |
 | `V` | Panel by panel, or whole pages |
 | `R` | Right to left, as manga, or left to right |

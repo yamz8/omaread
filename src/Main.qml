@@ -101,6 +101,7 @@ ApplicationWindow {
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
                                  || lookup.visible || contents.visible || notebook.visible || sortMenu.visible
+                                 || goalDialog.visible || collectionsDialog.visible
                                  || opening.running
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
@@ -262,7 +263,7 @@ ApplicationWindow {
             const seconds = (Date.now() - screenStarted) / 1000
             backend.noteTimeRead(seconds)
             if (!backend.paged && view.contentHeight > 0)
-                backend.noteReading(seconds, Math.min(1, view.height / view.contentHeight))
+                backend.noteReading(seconds, Math.min(1, leaves * view.height / view.contentHeight))
         }
         screenStarted = Date.now()
     }
@@ -336,9 +337,9 @@ ApplicationWindow {
         }
         // A flowing book turns a page at a time, as split into pages.
         if (!backend.paged) {
-            const at = pageIndexAt(view.contentY)
-            if (at + 1 < pageTops.length) {
-                const to = pageTops[at + 1]
+            const at = leafIndexAt(view.contentY)
+            if (at + leaves < pageTops.length) {
+                const to = pageTops[at + leaves]
                 turn(1, () => view.contentY = to)
             } else if (backend.section + 1 < backend.sectionCount) {
                 jump(backend.section + 1, 0)
@@ -371,10 +372,10 @@ ApplicationWindow {
             return
         }
         if (!backend.paged) {
-            const at = pageIndexAt(view.contentY)
+            const at = leafIndexAt(view.contentY)
             // Between pages, as a jump to a place can leave it: back to the
             // start of this one; at its start, the one before.
-            const to = view.contentY > pageTops[at] + 1 ? pageTops[at] : at > 0 ? pageTops[at - 1] : -1
+            const to = view.contentY > pageTops[at] + 1 ? pageTops[at] : at > 0 ? pageTops[at - leaves] : -1
             if (to >= 0)
                 turn(-1, () => view.contentY = to)
             else if (backend.section > 0)
@@ -414,6 +415,32 @@ ApplicationWindow {
         while (at + 1 < pageTops.length && pageTops[at + 1] <= y + 1)
             ++at
         return at
+    }
+    // A flowing book open at two pages, as a printed one is, where the window
+    // has the width for both. Each chapter begins on the first of them.
+    readonly property int gutter: Math.round(readingSize * 3.2)
+    readonly property bool twoUpFits: (view.width - 2 * 32 - gutter) / 2 >= readingSize * 14
+    readonly property bool twoUp: !backend.paged && backend.spread && twoUpFits
+    readonly property int leaves: twoUp ? 2 : 1
+    readonly property real textWidth: twoUp ? 2 * prose.width + gutter : prose.width
+    onTwoUpChanged: Qt.callLater(restore)
+    // The page a scroll offset is shown with at the start of the window.
+    function leafIndexAt(y) {
+        const at = pageIndexAt(y)
+        return at - at % leaves
+    }
+    // Where a place in the text stands in the window, on whichever page has it.
+    function onScreen(x, y) {
+        return (facingPage.shown && y >= facingPage.from - 1 ? facing : prose).mapToItem(Overlay.overlay, x, y)
+    }
+    function toggleSpread() {
+        backend.spread = !backend.spread
+        if (!backend.paged)
+            say(!backend.spread ? qsTr("One page") : twoUpFits ? qsTr("Two pages") : qsTr("Two pages, once the window is wide enough"))
+    }
+    function toggleTint() {
+        backend.tintPages = !backend.tintPages
+        say(backend.tintPages ? qsTr("Pages in the theme's colors") : qsTr("Pages in their own colors"))
     }
     // A book as a screen reader says it: title, author, and how far it's read.
     function bookDescription(book) {
@@ -462,11 +489,26 @@ ApplicationWindow {
         showTypes(shownTypes.includes(type) ? shownTypes.filter(t => t !== type) : shownTypes.concat([type]))
     }
     // How many books a filter would show, of the types shown.
-    function countIn(filter) { return backend.library.filter(b => inFilter(b, filter) && inType(b)).length }
+    function countIn(filter) { return backend.library.filter(b => inFilter(b, filter) && inType(b) && inCollection(b)).length }
+    // One of the reader's own collections, or every book.
+    function inCollection(book) { return backend.libraryCollection === "" || book.collections.includes(backend.libraryCollection) }
+    function showCollection(name) {
+        backend.libraryCollection = name
+        say(name === "" ? qsTr("All books") : qsTr("Collection: %1").arg(name))
+    }
+    function removeCollection(name) {
+        const at = backend.collections.indexOf(name)
+        const paths = backend.library.filter(b => b.collections.includes(name)).map(b => b.path)
+        backend.removeCollection(name)
+        say(qsTr("Removed the collection %1").arg(name), () => {
+            backend.addCollection(name, at)
+            paths.forEach(path => backend.setInCollection(path, name, true))
+        })
+    }
     readonly property var shelf: {
         const words = shelfSearch.text.trim().toLowerCase()
         const collator = (a, b) => a.localeCompare(b, Qt.locale().name, { numeric: true, sensitivity: "base" })
-        const books = backend.library.filter(b => inFilter(b, backend.libraryFilter) && inType(b)
+        const books = backend.library.filter(b => inFilter(b, backend.libraryFilter) && inType(b) && inCollection(b)
             && (words === "" || b.title.toLowerCase().includes(words) || (b.author || "").toLowerCase().includes(words)))
         const sort = backend.librarySort
         // A series stands together, in its order, where its name would.
@@ -525,7 +567,7 @@ ApplicationWindow {
     // The types shown, named when some are hidden.
     readonly property string typesName: typesHidden ? shownTypes.map(t => typeName(t)).join(" · ") : ""
     // Which books, when not every one: the types, then how far read.
-    readonly property string showingName: [typesName,
+    readonly property string showingName: [backend.libraryCollection, typesName,
                                            backend.libraryFilter !== "all" ? filterName(backend.libraryFilter) : ""]
                                           .filter(t => t !== "").join(" · ")
     // Covers, a list, a bookshelf of spines, or one of covers, in turn.
@@ -723,6 +765,10 @@ ApplicationWindow {
         case "percent": return percent(backend.progress)
         case "none": return ""
         }
+        if (!backend.paged && backend.pageCount > 0 && facingPage.shown) {
+            const first = backend.pageAt(backend.section, view.contentY)
+            return qsTr("Pages %1–%2 of %3").arg(number(first)).arg(number(first + 1)).arg(number(backend.pageCount))
+        }
         if (!backend.paged)
             return backend.pageCount > 0
                 ? qsTr("Page %1 of %2").arg(number(backend.pageAt(backend.section, view.contentY))).arg(number(backend.pageCount))
@@ -829,7 +875,7 @@ ApplicationWindow {
     }
     // A flipping page turns about the left of the text, not the window's
     // edge, so it swings from beside the words like a book's page.
-    readonly property real turnSpine: Math.max(0, backend.paged ? spreadRow.x - view.contentX : prose.x - 24)
+    readonly property real turnSpine: Math.max(0, backend.paged ? spreadRow.x - view.contentX : twoUp ? turnArea.width / 2 : prose.x - 24)
     readonly property real turnLeaf: Math.max(1, turnArea.width - turnSpine)
     // How far a flipping page has gone over: 0 lying on the right, 1 laid
     // over onto the left. Turning back, the page comes the other way.
@@ -871,7 +917,7 @@ ApplicationWindow {
     function restoreAfterJump() {
         restore()
         // A short final chapter has no scroll change to report the last page.
-        if (backend.inLastReadingSection && pageTops.length === 1)
+        if (backend.inLastReadingSection && pageTops.length <= leaves)
             backend.position = 1
     }
     function restore() {
@@ -890,7 +936,7 @@ ApplicationWindow {
         view.contentY = backend.position * Math.max(0, view.contentHeight - view.height)
         // A flowing book shows a whole page, the one the place is on.
         if (!backend.paged)
-            view.contentY = pageTops[pageIndexAt(view.contentY)]
+            view.contentY = pageTops[leafIndexAt(view.contentY)]
         // Zoomed in on a page, the reader's place across it stays.
         view.contentX = backend.paged && zoom > 1 ? Math.max(0, Math.min(view.contentX, view.contentWidth - view.width))
                                                   : Math.max(0, (view.contentWidth - view.width) / 2)
@@ -902,14 +948,15 @@ ApplicationWindow {
     function tellCharacter() {
         if (!backend.open || backend.paged || prose.length === 0)
             return
-        backend.characterEnd = prose.positionAt(prose.width, view.contentY - prose.y + view.height - lineCover.bottom - 2)
+        backend.characterEnd = facingPage.shown ? prose.positionAt(prose.width, facingPage.to - 2)
+            : prose.positionAt(prose.width, view.contentY - prose.y + view.height - lineCover.bottom - 2)
         backend.character = prose.positionAt(0, view.contentY - prose.y + lineCover.top + 2)
     }
     // Brings a place in the text into view, a little below the top.
     function reveal(y) {
         // In a flowing book, the page it's on.
         if (!backend.paged) {
-            view.contentY = pageTops[pageIndexAt(y - prose.y)]
+            view.contentY = pageTops[leafIndexAt(y - prose.y)]
             return
         }
         view.contentY = Math.max(0, Math.min(y - 24, view.contentHeight - view.height))
@@ -982,8 +1029,8 @@ ApplicationWindow {
             return { from: 0, to: 1.0001 }
         // To where the next page begins, not most of a window further: a
         // page is shorter than the window, and would take the next one's bookmark for its own.
-        const at = pageIndexAt(view.contentY)
-        const next = at + 1 < pageTops.length ? pageTops[at + 1] / max : 1.0001
+        const at = leafIndexAt(view.contentY)
+        const next = at + leaves < pageTops.length ? pageTops[at + leaves] / max : 1.0001
         return { from: view.contentY / max, to: Math.min(1.0001, next) }
     }
     readonly property bool bookmarkHere: {
@@ -1059,7 +1106,11 @@ ApplicationWindow {
     readonly property var highlightInks: ({ yellow: highlightInk("yellow"), green: highlightInk("green"),
                                             blue: highlightInk("blue"), pink: highlightInk("pink") })
     property string lastHighlightColor: "yellow"
-    function paintHighlights() { backend.paintHighlights(prose.textDocument, highlightPaint, highlightText, theme.accent) }
+    function paintHighlights() {
+        backend.paintHighlights(prose.textDocument, highlightPaint, highlightText, theme.accent)
+        if (twoUp)
+            backend.paintHighlights(facing.textDocument, highlightPaint, highlightText, theme.accent)
+    }
     // A selection made with the mouse, or a highlight clicked: the bar offers
     // what can be done with it.
     function showSelectionBar(existing) {
@@ -1074,7 +1125,7 @@ ApplicationWindow {
             selectionBar.end = prose.selectionEnd
         }
         const r = textAnchor(selectionBar.start, selectionBar.end, false)
-        const at = prose.mapToItem(Overlay.overlay, r.x, r.y)
+        const at = win.onScreen(r.x, r.y)
         selectionBar.anchorY = at.y
         selectionBar.anchorBelow = at.y + win.readingSize * 2
         selectionBar.anchorX = at.x
@@ -1160,7 +1211,7 @@ ApplicationWindow {
     // on screen, Enter opens the one chosen, and Escape lets it go.
     property var chosenLink: null
     function linksOnScreen() {
-        const top = view.contentY - prose.y + lineCover.top, bottom = view.contentY - prose.y + view.height - lineCover.bottom
+        const top = view.contentY - prose.y + lineCover.top, bottom = facingPage.shown ? facingPage.to : view.contentY - prose.y + view.height - lineCover.bottom
         return backend.linksIn(prose.textDocument).filter(link => {
             const y = prose.positionToRectangle(link.start).y
             return y >= top && y < bottom
@@ -1251,6 +1302,8 @@ ApplicationWindow {
             closeShelfFind()
         else if (!backend.open && far)
             leaveOverview()
+        else if (!backend.open && backend.libraryCollection !== "")
+            showCollection("")
         else if (win.visibility === Window.FullScreen)
             win.showNormal()
         else if (backend.open)
@@ -1313,6 +1366,12 @@ ApplicationWindow {
         // New text, for a new section or a new text size: its layout moves the
         // view, which mustn't move the reader's place.
         // The end of the book: said once, as the library marks it finished.
+        function onGoalReached(streak) {
+            win.say(streak > 1 ? qsTr("Today's reading goal reached · %Ln days in a row", "", streak) : qsTr("Today's reading goal reached"))
+        }
+        function onNotesFolderChanged() {
+            win.say(backend.notesFolder === "" ? qsTr("Notes are no longer saved to a folder") : qsTr("Notes are saved in %1").arg(backend.notesFolder))
+        }
         function onBookFinished() { win.say(qsTr("Finished: %1").arg(backend.title)) }
         function onTextAboutToChange() { win.restoring = true; Qt.callLater(win.restore) }
         function onTextChanged() { win.proseFrames = 2 }
@@ -1413,8 +1472,8 @@ ApplicationWindow {
     Shortcut { sequence: "-"; enabled: win.reading; onActivated: win.resize(-1) }
     Shortcut { sequence: "0"; enabled: win.reading; onActivated: win.resize(0) }
     Shortcut { sequence: "W"; enabled: win.reading && backend.paged; onActivated: { win.fitWidth = !win.fitWidth; win.zoom = 1; Qt.callLater(win.restore) } }
-    Shortcut { sequence: "D"; enabled: win.reading && backend.paged; onActivated: backend.spread = !backend.spread }
-    Shortcut { sequence: "I"; enabled: win.reading && backend.paged; onActivated: backend.tintPages = !backend.tintPages }
+    Shortcut { sequence: "D"; enabled: win.reading; onActivated: win.toggleSpread() }
+    Shortcut { sequence: "I"; enabled: win.reading && backend.paged; onActivated: win.toggleTint() }
     Shortcut {
         sequence: "S"
         enabled: backend.open && !backend.paged && (!win.busy || settings.visible)
@@ -1464,6 +1523,8 @@ ApplicationWindow {
     Shortcut { sequence: "Tab"; enabled: win.shelfKeys; onActivated: win.nextFilter(1) }
     Shortcut { sequences: ["Backtab", "Shift+Backtab", "Shift+Tab"]; enabled: win.shelfKeys; onActivated: win.nextFilter(-1) }
     Shortcut { sequence: "T"; enabled: win.shelfKeys && win.libraryTypes.length > 1; onActivated: win.nextType() }
+    Shortcut { sequence: "C"; enabled: win.shelfKeys && backend.library.length > 0; onActivated: collectionsDialog.ask(win.shelfBook()) }
+    Shortcut { sequence: "G"; enabled: win.shelfKeys; onActivated: goalDialog.open() }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -1560,8 +1621,17 @@ ApplicationWindow {
                             color: win.muted
                             elide: Text.ElideRight
                             readonly property var stats: backend.readingStats
-                            visible: stats.week > 0 || stats.finishedThisYear > 0
-                            text: [stats.today > 0 ? qsTr("Today %1").arg(win.minutes(stats.today)) : "",
+                            visible: stats.week > 0 || stats.finishedThisYear > 0 || stats.goal > 0
+                            // A click opens the goal, as G does.
+                            MouseArea {
+                                width: Math.min(parent.width, parent.implicitWidth)
+                                height: parent.height
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: goalDialog.open()
+                            }
+                            text: [stats.goal > 0 ? qsTr("Today %1 of %2").arg(win.minutes(stats.today)).arg(win.minutes(stats.goal))
+                                   : stats.today > 0 ? qsTr("Today %1").arg(win.minutes(stats.today)) : "",
+                                   stats.streak > 1 ? qsTr("%Ln days in a row", "", stats.streak) : "",
                                    stats.week > 0 ? qsTr("This week %1").arg(win.minutes(stats.week)) : "",
                                    stats.finishedThisYear > 0 ? qsTr("%Ln finished this year", "", stats.finishedThisYear) : ""]
                                   .filter(t => t !== "").join("  ·  ")
@@ -1810,7 +1880,7 @@ ApplicationWindow {
                             faceOut: backend.libraryView === "display"
                             fullBleed: true
                             spineStyle: backend.spineStyle
-                            arrangement: backend.libraryFilter + "|" + win.shownTypes.join(",") + "|" + backend.librarySort + "|" + shelfSearch.text.trim()
+                            arrangement: backend.libraryCollection + "|" + backend.libraryFilter + "|" + win.shownTypes.join(",") + "|" + backend.librarySort + "|" + shelfSearch.text.trim()
                             footCovered: shelfFindBar.visible
                             model: win.shelf
                             onPeekingChanged: if (peeking >= 0) captionTimer.stop()
@@ -1875,6 +1945,26 @@ ApplicationWindow {
                                 visible: shelfMenu.forBook
                                 height: visible ? implicitHeight : 0
                             }
+                            MenuItem {
+                                text: qsTr("Collections…")
+                                onTriggered: collectionsDialog.ask(shelfMenu.book)
+                            }
+                            MenuItem {
+                                text: qsTr("Reading goal…")
+                                onTriggered: goalDialog.open()
+                            }
+                            MenuItem {
+                                text: backend.notesFolder === "" ? qsTr("Save notes to a folder…") : qsTr("Change the notes folder…")
+                                enabled: backend.canSave
+                                onTriggered: backend.pickNotesFolder()
+                            }
+                            MenuItem {
+                                text: qsTr("Stop saving notes to a folder")
+                                visible: backend.notesFolder !== ""
+                                height: visible ? implicitHeight : 0
+                                onTriggered: backend.notesFolder = ""
+                            }
+                            MenuSeparator {}
                             MenuItem {
                                 text: qsTr("Find…")
                                 onTriggered: { win.searchOpen = true; shelfSearch.forceActiveFocus() }
@@ -2039,6 +2129,7 @@ ApplicationWindow {
                                      : backend.libraryFilter === "reading" ? qsTr("Nothing you're reading just now.")
                                      : backend.libraryFilter === "unread" ? qsTr("Every book here has been started.")
                                      : backend.libraryFilter === "finished" ? qsTr("No books finished yet.")
+                                     : backend.libraryCollection !== "" ? qsTr("No books in “%1” yet. Choose a book and press C to add it.").arg(backend.libraryCollection)
                                      : qsTr("No books here yet."))
                                      + (win.typesHidden ? " " + qsTr("Showing only: %1.").arg(win.typesName) : "")
                             }
@@ -2050,6 +2141,7 @@ ApplicationWindow {
                                 focusPolicy: Qt.NoFocus
                                 onClicked: {
                                     backend.libraryFilter = "all"
+                                    backend.libraryCollection = ""
                                     win.showTypes(win.libraryTypes)
                                     win.closeShelfFind()
                                 }
@@ -2482,7 +2574,7 @@ ApplicationWindow {
                                     placedY = contentY
                                     // The last page can start a little before the
                                     // scroll limit, with space below the last line.
-                                    const last = backend.inLastReadingSection && contentY >= win.lastPageTop - 1
+                                    const last = backend.inLastReadingSection && contentY >= win.pageTops[win.leafIndexAt(win.lastPageTop)] - 1
                                     backend.position = last ? 1 : contentY / (contentHeight - height)
                                     win.tellCharacter()
                                 }
@@ -2553,9 +2645,43 @@ ApplicationWindow {
                                 Accessible.name: backend.chapterLabel || backend.title
                                 readonly property int margin: 40
                                 visible: !backend.paged
-                                x: (view.width - width) / 2
+                                // The first of two pages is on the right in a book read that way.
+                                x: (view.width - win.textWidth) / 2 + (win.twoUp && backend.rightToLeft ? width + win.gutter : 0)
                                 y: margin + win.pageBalance
-                                width: Math.max(200, Math.min(view.width - 2 * 32, win.readingSize * win.columnChars))
+                                width: win.twoUp ? Math.floor(Math.min((view.width - 2 * 32 - win.gutter) / 2, win.readingSize * win.columnChars))
+                                                 : Math.max(200, Math.min(view.width - 2 * 32, win.readingSize * win.columnChars))
+                                // Words chosen on either page are chosen on both, so what
+                                // is done with them needn't ask which page they are on.
+                                property bool matching: false
+                                function match(from, to) {
+                                    if (matching || !win.twoUp || from.length !== to.length)
+                                        return
+                                    matching = true
+                                    to.select(from.selectionStart, from.selectionEnd)
+                                    matching = false
+                                }
+                                onSelectionStartChanged: match(prose, facing)
+                                onSelectionEndChanged: match(prose, facing)
+                                readonly property string linkUnder: hoveredLink !== "" ? hoveredLink : facing.hoveredLink
+                                function released(point) {
+                                    if (selectedText.trim() !== "" && !win.chosenLink && !win.finding) {
+                                        win.showSelectionBar(-1)
+                                    } else if (selectedText === "" && linkUnder === "") {
+                                        const at = backend.highlightAt(positionAt(point.x, point.y))
+                                        if (at >= 0)
+                                            win.showSelectionBar(at)
+                                    }
+                                }
+                                function linkRested(link) {
+                                    if (link !== "" && backend.note(link) !== "" && !note.visible) {
+                                        notePeek.link = link
+                                        notePeek.restart()
+                                    } else if (link === "") {
+                                        notePeek.stop()
+                                        if (note.visible && note.peek)
+                                            noteUnpeek.restart()
+                                    }
+                                }
                                 text: backend.text
                                 textFormat: backend.textFormat
                                 baseUrl: backend.baseUrl
@@ -2580,17 +2706,7 @@ ApplicationWindow {
                                 // The end of a selection made with the mouse, or a click on a highlight.
                                 PointHandler {
                                     acceptedButtons: Qt.LeftButton
-                                    onActiveChanged: {
-                                        if (active)
-                                            return
-                                        if (prose.selectedText.trim() !== "" && !win.chosenLink && !win.finding) {
-                                            win.showSelectionBar(-1)
-                                        } else if (prose.selectedText === "" && prose.hoveredLink === "") {
-                                            const at = backend.highlightAt(prose.positionAt(point.position.x, point.position.y))
-                                            if (at >= 0)
-                                                win.showSelectionBar(at)
-                                        }
-                                    }
+                                    onActiveChanged: if (!active) prose.released(point.position)
                                 }
                                 // Text set shorter leaves the view's height as it was, held by
                                 // the old last page, so its own height splits the pages again.
@@ -2608,27 +2724,18 @@ ApplicationWindow {
                                 onLinkActivated: link => win.openLink(link)
                                 // Resting on a note's number shows the note there,
                                 // for as long as the pointer stays on it or the note.
-                                onLinkHovered: link => {
-                                    if (link !== "" && backend.note(link) !== "" && !note.visible) {
-                                        notePeek.link = link
-                                        notePeek.restart()
-                                    } else if (link === "") {
-                                        notePeek.stop()
-                                        if (note.visible && note.peek)
-                                            noteUnpeek.restart()
-                                    }
-                                }
+                                onLinkHovered: link => linkRested(link)
                                 Timer {
                                     id: notePeek
                                     property string link: ""
                                     interval: 120
-                                    onTriggered: if (prose.hoveredLink === link && !win.busy) win.openLink(link, true)
+                                    onTriggered: if (prose.linkUnder === link && !win.busy) win.openLink(link, true)
                                 }
                                 Timer {
                                     id: noteUnpeek
                                     // Time to cross from the words to the card.
                                     interval: 400
-                                    onTriggered: if (note.peek && !note.hovered && prose.hoveredLink === ""
+                                    onTriggered: if (note.peek && !note.hovered && prose.linkUnder === ""
                                                      && (note.highlight < 0 || win.hoveredNote !== note.highlight)) note.close()
                                 }
 
@@ -2660,6 +2767,72 @@ ApplicationWindow {
                             height: lineCover.bottom
                             visible: height > 0
                             color: theme.background
+                        }
+
+                        // The page beside it, of a book open at two: the same chapter, set
+                        // the same way, from where the first page ends.
+                        Item {
+                            id: facingPage
+                            objectName: "facingPage"
+                            readonly property int index: win.twoUp ? win.leafIndexAt(view.contentY) + 1 : 0
+                            readonly property bool shown: index > 0 && index < win.pageTops.length
+                            readonly property real from: shown ? win.pageTops[index] : 0
+                            // To just above the next page's first line, as the first page is.
+                            readonly property real to: !shown ? 0 : index + 1 < win.pageTops.length ? win.pageTops[index + 1] - 1 : prose.height
+                            visible: shown
+                            x: prose.x + (backend.rightToLeft ? -1 : 1) * (prose.width + win.gutter)
+                            y: prose.y
+                            width: prose.width
+                            height: Math.max(0, Math.min(to - from, view.height - prose.y))
+                            clip: true
+                            TextEdit {
+                                id: facing
+                                objectName: "facing"
+                                y: -facingPage.from
+                                width: prose.width
+                                text: win.twoUp ? backend.text : ""
+                                textFormat: prose.textFormat
+                                baseUrl: prose.baseUrl
+                                readOnly: true
+                                selectByMouse: true
+                                persistentSelection: true
+                                activeFocusOnPress: false
+                                wrapMode: TextEdit.Wrap
+                                font: prose.font
+                                color: prose.color
+                                selectionColor: prose.selectionColor
+                                selectedTextColor: prose.selectedTextColor
+                                function typeset() { backend.typeset(textDocument, win.lineHeight, prose.paragraphGap, backend.justify) }
+                                onTextChanged: {
+                                    backend.loadImages(textDocument)
+                                    typeset()
+                                    win.paintHighlights()
+                                    win.proseFrames = 2
+                                }
+                                onSelectionStartChanged: prose.match(facing, prose)
+                                onSelectionEndChanged: prose.match(facing, prose)
+                                onLinkActivated: link => win.openLink(link)
+                                onLinkHovered: link => prose.linkRested(link)
+                                PointHandler {
+                                    acceptedButtons: Qt.LeftButton
+                                    onActiveChanged: if (!active) prose.released(point.position)
+                                }
+                                HoverHandler {
+                                    cursorShape: facing.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                    onPointChanged: win.hoverHighlight(point.position)
+                                    onHoveredChanged: if (!hovered) win.hoverHighlight(null)
+                                }
+                                Connections {
+                                    target: backend
+                                    enabled: win.twoUp
+                                    function onSettingsChanged() { facing.typeset() }
+                                }
+                                Connections {
+                                    target: prose
+                                    enabled: win.twoUp
+                                    function onParagraphGapChanged() { facing.typeset() }
+                                }
+                            }
                         }
 
                         // A ribbon on a bookmarked page, as on a book's corner.
@@ -3088,7 +3261,7 @@ ApplicationWindow {
                         objectName: "chapter"
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, Math.max(0, parent.width - whereLabel.implicitWidth - 32))
+                        width: Math.min(implicitWidth, Math.max(0, parent.width - whereLabel.implicitWidth - 32 - (tintButton.visible ? tintButton.width + 14 : 0)))
                         // Explicit, so mirroring moves it to the right in a
                         // right-to-left language.
                         horizontalAlignment: Text.AlignLeft
@@ -3107,6 +3280,49 @@ ApplicationWindow {
                             ToolTip.visible: containsMouse
                             ToolTip.delay: 600
                             ToolTip.text: qsTr("Contents  (T)")
+                        }
+                    }
+                    // A PDF's or comic's pages in the theme's colors or their own: a
+                    // disc half dark, filled in the accent while they are the theme's.
+                    Canvas {
+                        id: tintButton
+                        objectName: "tintButton"
+                        visible: backend.paged
+                        anchors.right: whereLabel.left
+                        anchors.rightMargin: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.round(win.uiSize * 0.95)
+                        height: width
+                        readonly property bool on: backend.tintPages
+                        readonly property color ink: on ? win.accentInk : tintArea.containsMouse ? theme.foreground : win.muted
+                        onInkChanged: requestPaint()
+                        onPaint: {
+                            const g = getContext("2d"), r = width / 2
+                            g.reset()
+                            g.strokeStyle = ink
+                            g.fillStyle = ink
+                            g.lineWidth = 1.5
+                            g.beginPath()
+                            g.arc(r, r, r - 1, 0, 2 * Math.PI)
+                            g.stroke()
+                            g.beginPath()
+                            g.arc(r, r, r - 1, -Math.PI / 2, Math.PI / 2)
+                            g.fill()
+                        }
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: qsTr("Pages in the theme's colors")
+                        Accessible.checked: on
+                        Accessible.onPressAction: if (!win.busy) win.toggleTint()
+                        MouseArea {
+                            id: tintArea
+                            anchors.fill: parent
+                            anchors.margins: -6
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (!win.busy) win.toggleTint()
+                            ToolTip.visible: containsMouse
+                            ToolTip.delay: 600
+                            ToolTip.text: qsTr("Pages in the theme's colors") + "  (I)"
                         }
                     }
                     Label {
@@ -3190,7 +3406,7 @@ ApplicationWindow {
             onRunningChanged: if (!running) bookshelf.takingPreview = false
             anchors.fill: parent
             reader: readerPane
-            column: backend.paged ? 0 : prose.width + 64
+            column: backend.paged ? 0 : win.textWidth + 64
             footer: statusBar.visible ? statusBar.height : 0
             header: backTo.visible ? backTo.height : 0
         }
@@ -3497,8 +3713,8 @@ ApplicationWindow {
             if (found.length > 0) {
                 const first = prose.positionToRectangle(found[0].start)
                 const last = prose.positionToRectangle(Math.max(found[0].start, found[0].end - 1))
-                const top = prose.mapToItem(Overlay.overlay, first.x, first.y)
-                const end = prose.mapToItem(Overlay.overlay, last.x + last.width, last.y + last.height)
+                const top = win.onScreen(first.x, first.y)
+                const end = win.onScreen(last.x + last.width, last.y + last.height)
                 anchorX = (top.x + Math.max(end.x, top.x + 6)) / 2
                 anchorTop = top.y
                 anchorBottom = end.y
@@ -3518,7 +3734,7 @@ ApplicationWindow {
             highlight = index
             peek = peeking === true
             const r = win.textAnchor(h.start, h.end, true)
-            const top = prose.mapToItem(Overlay.overlay, r.x, r.y)
+            const top = win.onScreen(r.x, r.y)
             anchorX = top.x
             anchorTop = top.y
             anchorBottom = top.y + r.height
@@ -3677,6 +3893,10 @@ ApplicationWindow {
     SkimPanel { id: skim }
 
     ForgetDialog { id: forgetDialog }
+
+    GoalDialog { id: goalDialog }
+
+    CollectionsDialog { id: collectionsDialog }
 
     PasswordDialog { id: passwordDialog }
 

@@ -14,6 +14,7 @@ public:
     ~PortalFilePicker() override;
 
     void openDocument() override;
+    void chooseFolder() override;
 
 private slots:
     void handleResponse(uint response, const QVariantMap &results);
@@ -21,7 +22,8 @@ private slots:
 private:
     enum class Action {
         None,
-        Open
+        Open,
+        Folder
     };
 
     void requestFile(const QString &method, const QString &title,

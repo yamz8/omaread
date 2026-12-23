@@ -45,6 +45,8 @@ Popup {
                     { value: "wide", label: qsTr("Wide") }] },
         { key: "justify", label: qsTr("Alignment"),
           options: [{ value: false, label: qsTr("Ragged") }, { value: true, label: qsTr("Justified") }] },
+        { key: "spread", label: qsTr("Pages"),
+          options: [{ value: false, label: qsTr("One") }, { value: true, label: qsTr("Two") }] },
         { key: "transition", label: qsTr("Page turn"),
           options: backend.transitions.map(kind => ({ value: kind, label: win.transitionName(kind) })) }
     ]

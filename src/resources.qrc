@@ -60,6 +60,8 @@
         <file alias="DialogBackground.qml">DialogBackground.qml</file>
         <file alias="DialogButton.qml">DialogButton.qml</file>
         <file alias="FindField.qml">FindField.qml</file>
+        <file alias="GoalDialog.qml">GoalDialog.qml</file>
+        <file alias="CollectionsDialog.qml">CollectionsDialog.qml</file>
         <file alias="ForgetDialog.qml">ForgetDialog.qml</file>
         <file alias="PasswordDialog.qml">PasswordDialog.qml</file>
         <file alias="NoteEditor.qml">NoteEditor.qml</file>
