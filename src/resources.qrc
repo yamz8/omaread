@@ -64,6 +64,9 @@
         <file alias="PasswordDialog.qml">PasswordDialog.qml</file>
         <file alias="NoteEditor.qml">NoteEditor.qml</file>
         <file alias="LookUp.qml">LookUp.qml</file>
+        <file alias="ListeningBar.qml">ListeningBar.qml</file>
+        <file alias="VoiceDialog.qml">VoiceDialog.qml</file>
+        <file alias="VoiceMarks.qml">VoiceMarks.qml</file>
         <file alias="ReadingSettings.qml">ReadingSettings.qml</file>
         <file alias="SkimPanel.qml">SkimPanel.qml</file>
         <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>

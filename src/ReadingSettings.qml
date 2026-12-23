@@ -58,7 +58,15 @@ Popup {
           options: [{ value: false, label: qsTr("Ragged") }, { value: true, label: qsTr("Justified") }] },
         { key: "transition", label: qsTr("Page turn"),
           options: backend.transitions.map(kind => ({ value: kind, label: win.transitionName(kind) })) }
-    ]
+    ].concat(english ? [
+        { key: "voice", label: qsTr("Voice"),
+          options: backend.speaker.voices.map(voice => ({ value: voice.id, label: voice.name })) }
+    ] : [], [
+        { key: "voiceSpeed", label: qsTr("Voice speed"),
+          options: backend.speaker.speeds.map(speed => ({ value: speed, label: win.speedName(speed) })) }
+    ])
+    // The voices named are English ones; a book in another language is read by its own.
+    readonly property bool english: backend.language === "" || /^en\b/i.test(backend.language)
     // Any font installed can set the book: the typeface is then its name.
     readonly property bool otherFont: backend.typeface !== "serif" && backend.typeface !== "sans"
     property bool picking: false

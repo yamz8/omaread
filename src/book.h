@@ -88,6 +88,9 @@ public:
     QString path;
     QString title;
     QString author;
+    // The language it's written in, as it names it: "en", "pt-BR". Empty when
+    // it doesn't say.
+    QString language;
     // The series it's a volume of, and which volume: none for most books.
     QString series;
     double seriesIndex = 0;

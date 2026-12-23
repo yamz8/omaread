@@ -16,6 +16,7 @@
 #include <memory>
 #include <variant>
 
+#include "speaker.h"
 #include "book.h"
 #include "layout.h"
 #include "pageprovider.h"
@@ -94,6 +95,12 @@ class Backend : public QObject {
     // How a page turns: one of transitions, "slide" by default.
     Q_PROPERTY(QString transition READ transition WRITE setTransition NOTIFY settingsChanged)
     Q_PROPERTY(QStringList transitions READ transitions CONSTANT)
+    // Reads the book aloud, in the voice and at the speed chosen.
+    Q_PROPERTY(Speaker *speaker READ speaker CONSTANT)
+    Q_PROPERTY(QString voice READ voice WRITE setVoice NOTIFY settingsChanged)
+    Q_PROPERTY(double voiceSpeed READ voiceSpeed WRITE setVoiceSpeed NOTIFY settingsChanged)
+    // The book's language, as "en"; empty when it doesn't say.
+    Q_PROPERTY(QString language READ language NOTIFY bookChanged)
     // Where the reader is, as the book names it: the part and the chapter,
     // "Part II · V", leaving out an entry that only repeats the book's title.
     Q_PROPERTY(QString chapterLabel READ chapterLabel NOTIFY chapterChanged)
@@ -239,6 +246,17 @@ public:
     int stepBack() const { return pageStep(m_section - 2); }
     QString transition() const { return m_transition; }
     void setTransition(const QString &transition);
+    Speaker *speaker() { return &m_speaker; }
+    QString voice() const { return m_voice; }
+    void setVoice(const QString &voice);
+    double voiceSpeed() const { return m_voiceSpeed; }
+    void setVoiceSpeed(double speed);
+    QString language() const { return m_book ? m_book->language : QString(); }
+    // Reads the chapter on view aloud, from a place in its text on. The
+    // numbers of its notes are left unsaid.
+    Q_INVOKABLE void listen(QQuickTextDocument *document, int from);
+    // Where a stretch of the text stands, a rectangle for each line it runs over.
+    Q_INVOKABLE QVariantList lineRects(QQuickTextDocument *document, int start, int end) const;
     static QStringList transitions() { return {"slide", "flip", "cover", "fade", "none"}; }
     QString chapterLabel() const;
     int pageCount() const;
@@ -670,5 +688,8 @@ private:
     bool m_panelView = false;
     // As on a Kindle, pages change at once until the reader picks a turn.
     QString m_transition = "none";
+    Speaker m_speaker;
+    QString m_voice = Speaker::voiceIds().first();
+    double m_voiceSpeed = 1;
     QTimer m_saveTimer;
 };
