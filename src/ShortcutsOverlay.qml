@@ -21,6 +21,7 @@ Popup {
             { keys: "↓ ↑  J K", action: qsTr("Next or previous page; scroll a PDF or comic") },
             { keys: "]  [  Home  End", action: qsTr("Next, previous, first or last section") },
             { keys: "S", action: qsTr("Reading settings: typeface, spacing, column") },
+            { keys: "D", action: qsTr("One page, or two side by side") },
             { keys: "L", action: qsTr("Read aloud from this page, or pause") },
             { keys: "Shift+→  Shift+←", action: qsTr("Listening: on or back a sentence") },
             { keys: "<  >", action: qsTr("Listening: slower or faster") },
@@ -44,7 +45,7 @@ Popup {
             { keys: "Ctrl+Z", action: qsTr("Undo a removal in the notebook") },
             { keys: "C", action: qsTr("In the notebook: copy it all as Markdown") } ] },
         { title: qsTr("Comics and PDFs"), keys: [
-            { keys: "D  W  I", action: qsTr("Two pages, fit to the width, tint like the theme") },
+            { keys: "W  I", action: qsTr("Fit to the width, tint like the theme") },
             { keys: "C", action: qsTr("Trim the white margins of a PDF's or comic's pages") },
             { keys: "V", action: qsTr("Read a comic panel by panel, or whole pages") },
             { keys: "R", action: qsTr("Read a comic or PDF right to left, as manga, or left to right") },

@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Window
+import Omaread
 
 ApplicationWindow {
     id: win
@@ -205,9 +206,9 @@ ApplicationWindow {
 
     readonly property int step: backend.step
     readonly property int stepBack: backend.stepBack
-    // A paged book read right to left, as manga are: pages side by side and
-    // page turns go the other way.
-    readonly property bool bookRightToLeft: backend.paged && backend.rightToLeft
+    // A paged book read right to left, as manga are, or any open at two pages:
+    // pages side by side and page turns go the other way.
+    readonly property bool bookRightToLeft: (backend.paged || openAtTwo) && backend.rightToLeft
     // Which way a turn moves across the screen: forward is leftward, unless
     // the book reads the other way.
     readonly property int turnSide: turnDirection * (bookRightToLeft ? -1 : 1)
@@ -267,7 +268,7 @@ ApplicationWindow {
             backend.noteTimeRead(seconds)
             // Followed by ear, a page says nothing of the reader's own pace.
             if (!backend.paged && view.contentHeight > 0 && !speaker.active)
-                backend.noteReading(seconds, Math.min(1, view.height / view.contentHeight))
+                backend.noteReading(seconds, Math.min(1, (facingPage.shown ? 2 : 1) * view.height / view.contentHeight))
         }
         screenStarted = Date.now()
     }
@@ -341,9 +342,9 @@ ApplicationWindow {
         }
         // A flowing book turns a page at a time, as split into pages.
         if (!backend.paged) {
-            const at = pageIndexAt(view.contentY)
-            if (at + 1 < pageTops.length) {
-                const to = pageTops[at + 1]
+            const at = openingAt(view.contentY)
+            if (at + pagesShown < pageTops.length) {
+                const to = pageTops[at + pagesShown]
                 turn(1, () => view.contentY = to)
             } else if (backend.section + 1 < backend.sectionCount) {
                 jump(backend.section + 1, 0)
@@ -376,10 +377,10 @@ ApplicationWindow {
             return
         }
         if (!backend.paged) {
-            const at = pageIndexAt(view.contentY)
+            const at = openingAt(view.contentY)
             // Between pages, as a jump to a place can leave it: back to the
             // start of this one; at its start, the one before.
-            const to = view.contentY > pageTops[at] + 1 ? pageTops[at] : at > 0 ? pageTops[at - 1] : -1
+            const to = view.contentY > pageTops[at] + 1 ? pageTops[at] : at > 0 ? pageTops[at - pagesShown] : -1
             if (to >= 0)
                 turn(-1, () => view.contentY = to)
             else if (backend.section > 0)
@@ -420,6 +421,128 @@ ApplicationWindow {
             ++at
         return at
     }
+    // Where a page's words end, in the text: just above the next page's first
+    // line, or at the end of the chapter.
+    function pageFoot(at) { return at + 1 < pageTops.length ? pageTops[at + 1] - 1 : prose.height }
+
+    // A flowing book open at two pages, as a printed one lies: the page the
+    // view is scrolled to and, beside it, the one after. A chapter starts on
+    // the first of the two. A window without the width for two columns of
+    // about forty letters shows one page, until it has it.
+    readonly property int pageSide: 32
+    readonly property int gutter: Math.max(2 * pageSide, readingSize * 3)
+    readonly property real roomForPage: (view.width - 2 * pageSide - gutter) / 2
+    readonly property bool roomForTwo: roomForPage >= readingSize * 18
+    // The reader's choice, followed once the words can go to their new places.
+    property bool facingPages: false
+    Component.onCompleted: facingPages = backend.facingPages
+    readonly property bool openAtTwo: !backend.paged && facingPages && roomForTwo
+    readonly property int pagesShown: openAtTwo ? 2 : 1
+    // The width the text takes up, with the gutter between two pages.
+    readonly property real textWidth: openAtTwo ? 2 * prose.width + gutter : prose.width
+    // The page the book is open at, for a scroll offset: the first of the two.
+    function openingAt(y) {
+        const at = pageIndexAt(y)
+        return at - at % pagesShown
+    }
+    function turnFacingPages() {
+        backend.facingPages = !backend.facingPages
+        if (backend.facingPages && !roomForTwo)
+            say(qsTr("Two pages need a wider window"))
+    }
+    Connections {
+        target: backend
+        function onSettingsChanged() { win.followFacingPages() }
+    }
+    // One page becomes two, or two become one, before the reader's eyes: the
+    // words go to where they are now set, as a line does when it's set anew.
+    function followFacingPages() {
+        if (backend.facingPages === facingPages || pendingTurn?.kind === "flow")
+            return
+        const follow = () => facingPages = backend.facingPages
+        // Nothing to see, or nothing to draw it with.
+        if (!backend.open || !settled || backend.paged || !roomForTwo || opening.running || GraphicsInfo.api === GraphicsInfo.Software) {
+            follow()
+            return
+        }
+        turn(1, () => {
+            flow.leave(prose.textDocument, pagesOnView())
+            follow()
+            Qt.callLater(landFlow)
+        }, "flow")
+    }
+    function landFlow() {
+        if (turnKind === "flow")
+            flow.arrive(prose.textDocument, pagesOnView())
+    }
+    // Where each page on view has its text, and the part of the chapter on it.
+    function pagesOnView() {
+        const pages = [{ x: prose.x, y: prose.y, from: view.contentY, to: pageFoot(pageIndexAt(view.contentY)) }]
+        if (facingPage.shown)
+            pages.push({ x: facingPage.x, y: facingPage.y, from: facingPage.from, to: pageFoot(facingPage.index) })
+        return pages
+    }
+    onOpenAtTwoChanged: {
+        // The last two pages are the end of the chapter, but alone the first
+        // of them, where the reader is, is not.
+        const from = !openAtTwo && backend.position === 1 ? backend.character : -1
+        Qt.callLater(() => {
+            restore()
+            if (from >= 0 && !backend.paged)
+                reveal(prose.y + prose.positionToRectangle(from).y)
+        })
+    }
+    // Where a point of the text is in the window, on whichever page has it.
+    function onScreen(x, y) {
+        const page = facingPage.shown && y >= facingPage.from - 1 ? facing : prose
+        return page.mapToItem(Overlay.overlay, x, y)
+    }
+
+    // Both pages hold the whole chapter, so words chosen on one are chosen on
+    // the other too: a passage can run over from the first to the second, and
+    // what is done with it needn't ask which page it is on.
+    property bool matching: false
+    function matchSelection(from) {
+        const to = from === prose ? facing : prose
+        if (!openAtTwo || matching || to.length !== from.length)
+            return
+        matching = true
+        if (from.selectionStart === from.selectionEnd)
+            to.deselect()
+        else
+            to.select(from.selectionStart, from.selectionEnd)
+        matching = false
+    }
+    // A drag that leaves its page for the one beside it. The text it began in
+    // knows only its own lines, and would choose to the end of one of them, so
+    // the place under the pointer is found on the other page and chosen to.
+    property var drag: null
+    function dragAcross(from, at) {
+        drag = null
+        if (!facingPage.shown)
+            return
+        const middle = facingPage.x + (bookRightToLeft ? facingPage.width + gutter / 2 : -gutter / 2)
+        const x = stage.mapFromItem(null, at.x, at.y).x
+        const to = (x > middle) !== bookRightToLeft ? facing : prose
+        if (to === from)
+            return
+        const page = openingAt(view.contentY) + (to === facing ? 1 : 0)
+        const p = to.mapFromItem(null, at.x, at.y)
+        drag = { from: from, to: to.positionAt(p.x, Math.max(pageTops[page] + 2, Math.min(pageFoot(page) - 2, p.y))) }
+        // After the text has had its own say about the pointer.
+        Qt.callLater(reachAcross)
+    }
+    function reachAcross() {
+        if (!drag)
+            return
+        const text = drag.from
+        text.select(text.cursorPosition === text.selectionStart ? text.selectionEnd : text.selectionStart, drag.to)
+    }
+    function endDrag() {
+        reachAcross()
+        drag = null
+    }
+
     // A book as a screen reader says it: title, author, and how far it's read.
     function bookDescription(book) {
         const parts = [book.title]
@@ -728,6 +851,10 @@ ApplicationWindow {
         case "percent": return percent(backend.progress)
         case "none": return ""
         }
+        if (facingPage.shown && backend.pageCount > 0) {
+            const first = backend.pageAt(backend.section, view.contentY)
+            return qsTr("Pages %1–%2 of %3").arg(number(first)).arg(number(first + 1)).arg(number(backend.pageCount))
+        }
         if (!backend.paged)
             return backend.pageCount > 0
                 ? qsTr("Page %1 of %2").arg(number(backend.pageAt(backend.section, view.contentY))).arg(number(backend.pageCount))
@@ -792,8 +919,10 @@ ApplicationWindow {
     property bool voiceTurning: false
     // The voice waits for another chapter's text to be laid out.
     property bool voiceWaits: false
-    // The pages as they were split when the voice's place was last looked for.
-    property var voicePages: null
+    // The pages as they were split, and how many were shown, when the voice's
+    // place was last looked for.
+    property string voicePages: ""
+    function pagesNow() { return JSON.stringify([pagesShown, pageTops]) }
     property double voicePageStarted: 0
 
     function pageStart() { return prose.positionAt(0, view.contentY - prose.y + lineCover.top + 2) }
@@ -815,7 +944,7 @@ ApplicationWindow {
         }
     }
     function listenFrom(place) {
-        voicePages = pageTops
+        voicePages = pagesNow()
         voicePageStarted = Date.now()
         backend.listen(prose.textDocument, place)
     }
@@ -824,14 +953,15 @@ ApplicationWindow {
         const speeds = speaker.speeds, at = speeds.indexOf(backend.voiceSpeed) + by
         backend.voiceSpeed = speeds[around ? (at + speeds.length) % speeds.length : Math.max(0, Math.min(speeds.length - 1, at))]
     }
-    // The page the word being said is on; -1 when nothing is said.
+    // The page the word being said is on, or the first of the two the book is
+    // open at with it; -1 when nothing is said.
     function voicePage() {
         return speaker.active && speaker.wordStart >= 0 && !backend.paged
-            ? pageIndexAt(prose.positionToRectangle(speaker.wordStart).y) : -1
+            ? openingAt(prose.positionToRectangle(speaker.wordStart).y) : -1
     }
     // Turns to the page the voice is on.
     function followVoice(atOnce) {
-        const to = voicePage(), at = pageIndexAt(view.contentY)
+        const to = voicePage(), at = openingAt(view.contentY)
         if (to < 0 || to === at || finding || voiceWaits || voiceTurning)
             return
         const go = () => {
@@ -854,8 +984,12 @@ ApplicationWindow {
     function bringVoice() {
         if (finding || voiceWaits || voiceTurning)
             return
+        if (voicePages !== pagesNow()) {
+            settleVoice()
+            return
+        }
         const on = voicePage()
-        if (on >= 0 && on !== pageIndexAt(view.contentY))
+        if (on >= 0 && on !== openingAt(view.contentY))
             speaker.moveTo(pageStart(), true)
     }
     // The text has been laid out, or the view moved to a place in it.
@@ -863,12 +997,14 @@ ApplicationWindow {
         if (!speaker.active)
             return
         ++voiceMarks.layout
+        ++facingMarks.layout
         if (voiceWaits) {
             voiceWaits = false
             listenFrom(pageStart())
-        } else if (JSON.stringify(voicePages) !== JSON.stringify(pageTops)) {
-            // The same words on other pages, as with larger text: the page follows.
-            voicePages = pageTops
+        } else if (voicePages !== pagesNow()) {
+            // The same words on other pages, as with larger text, or on one
+            // page of two: the page follows.
+            voicePages = pagesNow()
             followVoice(true)
         } else {
             bringVoice()
@@ -909,7 +1045,7 @@ ApplicationWindow {
         backend.transition = kinds[(kinds.indexOf(backend.transition) + 1) % kinds.length]
         say(qsTr("Page turn: %1").arg(transitionName(backend.transition)))
     }
-    function turn(direction, action) {
+    function turn(direction, action, kind = backend.transition) {
         // A turn asked for while one plays ends that one at once.
         if (turnAnimation.running)
             turnAnimation.complete()
@@ -921,11 +1057,11 @@ ApplicationWindow {
             action()
             return
         }
-        if (backend.transition === "none" || !settled) {
+        if (kind === "none" || !settled) {
             action()
             return
         }
-        pendingTurn = { direction: direction, action: action, frames: 0 }
+        pendingTurn = { direction: direction, action: action, kind: kind, frames: 0 }
         snapshot.scheduleUpdate()
         turnTimeout.restart()
     }
@@ -935,14 +1071,19 @@ ApplicationWindow {
         turnTimeout.stop()
         turnDirection = waiting.direction
         turnProgress = 0
-        turnKind = backend.transition
+        turnKind = waiting.kind
         waiting.action()
         turnAnimation.restart()
     }
     // A flipping page turns about the left of the text, not the window's
-    // edge, so it swings from beside the words like a book's page.
-    readonly property real turnSpine: Math.max(0, backend.paged ? spreadRow.x - view.contentX : prose.x - 24)
+    // edge, so it swings from beside the words like a book's page. Open at
+    // two, the book has its spine between them, and the page goes over from
+    // one side to lie on the other.
+    readonly property real turnSpine: openAtTwo ? Math.round(turnArea.width / 2)
+                                                : Math.max(0, backend.paged ? spreadRow.x - view.contentX : prose.x - 24)
     readonly property real turnLeaf: Math.max(1, turnArea.width - turnSpine)
+    // The side of the spine a page is turned from: 1 the right, -1 the left.
+    readonly property int turnFrom: openAtTwo && bookRightToLeft ? -1 : 1
     // How far a flipping page has gone over: 0 lying on the right, 1 laid
     // over onto the left. Turning back, the page comes the other way.
     readonly property real turnOver: turnDirection > 0 ? turnProgress : 1 - turnProgress
@@ -955,6 +1096,7 @@ ApplicationWindow {
     function endTurn() {
         turnKind = ""
         turnProgress = 0
+        flow.clear()
     }
 
     NumberAnimation {
@@ -969,7 +1111,7 @@ ApplicationWindow {
         // landing, on the curve most interfaces move by; a page turned over
         // or faded keeps an even swing. The times are the usual ones for
         // something that size moving that far.
-        duration: win.turnKind === "flip" ? 450 : win.turnKind === "fade" ? 220 : win.turnKind === "cover" ? 280 : 250
+        duration: win.turnKind === "flow" ? 480 : win.turnKind === "flip" ? 450 : win.turnKind === "fade" ? 220 : win.turnKind === "cover" ? 280 : 250
         easing.type: win.turnKind === "flip" || win.turnKind === "fade" ? Easing.InOutSine : Easing.BezierSpline
         easing.bezierCurve: [0.4, 0, 0.2, 1, 1, 1]
         onFinished: win.endTurn()
@@ -983,7 +1125,7 @@ ApplicationWindow {
     function restoreAfterJump() {
         restore()
         // A short final chapter has no scroll change to report the last page.
-        if (backend.inLastReadingSection && pageTops.length === 1)
+        if (backend.inLastReadingSection && pageTops.length <= pagesShown)
             backend.position = 1
     }
     function restore() {
@@ -1002,7 +1144,7 @@ ApplicationWindow {
         view.contentY = backend.position * Math.max(0, view.contentHeight - view.height)
         // A flowing book shows a whole page, the one the place is on.
         if (!backend.paged)
-            view.contentY = pageTops[pageIndexAt(view.contentY)]
+            view.contentY = pageTops[openingAt(view.contentY)]
         // Zoomed in on a page, the reader's place across it stays.
         view.contentX = backend.paged && zoom > 1 ? Math.max(0, Math.min(view.contentX, view.contentWidth - view.width))
                                                   : Math.max(0, (view.contentWidth - view.width) / 2)
@@ -1010,19 +1152,23 @@ ApplicationWindow {
         tellCharacter()
         settleVoice()
     }
+    // Where the words on view end, in the text.
+    function shownFoot() {
+        return facingPage.shown ? pageFoot(facingPage.index) : view.contentY - prose.y + view.height - lineCover.bottom
+    }
     // Tells the backend what the page begins with, which says the chapter
     // being read in a file that holds several.
     function tellCharacter() {
         if (!backend.open || backend.paged || prose.length === 0)
             return
-        backend.characterEnd = prose.positionAt(prose.width, view.contentY - prose.y + view.height - lineCover.bottom - 2)
+        backend.characterEnd = prose.positionAt(prose.width, shownFoot() - 2)
         backend.character = prose.positionAt(0, view.contentY - prose.y + lineCover.top + 2)
     }
     // Brings a place in the text into view, a little below the top.
     function reveal(y) {
         // In a flowing book, the page it's on.
         if (!backend.paged) {
-            view.contentY = pageTops[pageIndexAt(y - prose.y)]
+            view.contentY = pageTops[openingAt(y - prose.y)]
             return
         }
         view.contentY = Math.max(0, Math.min(y - 24, view.contentHeight - view.height))
@@ -1095,8 +1241,8 @@ ApplicationWindow {
             return { from: 0, to: 1.0001 }
         // To where the next page begins, not most of a window further: a
         // page is shorter than the window, and would take the next one's bookmark for its own.
-        const at = pageIndexAt(view.contentY)
-        const next = at + 1 < pageTops.length ? pageTops[at + 1] / max : 1.0001
+        const at = openingAt(view.contentY)
+        const next = at + pagesShown < pageTops.length ? pageTops[at + pagesShown] / max : 1.0001
         return { from: view.contentY / max, to: Math.min(1.0001, next) }
     }
     readonly property bool bookmarkHere: {
@@ -1172,7 +1318,18 @@ ApplicationWindow {
     readonly property var highlightInks: ({ yellow: highlightInk("yellow"), green: highlightInk("green"),
                                             blue: highlightInk("blue"), pink: highlightInk("pink") })
     property string lastHighlightColor: "yellow"
-    function paintHighlights() { backend.paintHighlights(prose.textDocument, highlightPaint, highlightText, theme.accent) }
+    function paintHighlights() {
+        for (const page of [prose, facing])
+            backend.paintHighlights(page.textDocument, highlightPaint, highlightText, theme.accent)
+    }
+    Connections {
+        target: backend
+        function onHighlightsChanged() { win.paintHighlights() }
+    }
+    Connections {
+        target: theme
+        function onChanged() { win.paintHighlights() }
+    }
     // A selection made with the mouse, or a highlight clicked: the bar offers
     // what can be done with it.
     function showSelectionBar(existing) {
@@ -1187,7 +1344,7 @@ ApplicationWindow {
             selectionBar.end = prose.selectionEnd
         }
         const r = textAnchor(selectionBar.start, selectionBar.end, false)
-        const at = prose.mapToItem(Overlay.overlay, r.x, r.y)
+        const at = onScreen(r.x, r.y)
         selectionBar.anchorY = at.y
         selectionBar.anchorBelow = at.y + win.readingSize * 2
         selectionBar.anchorX = at.x
@@ -1225,6 +1382,37 @@ ApplicationWindow {
         if (first.y === last.y)
             return Qt.rect((first.x + x) / 2, first.y, 1, first.height)
         return forNote ? Qt.rect(x, last.y, 1, last.height) : Qt.rect(prose.width / 2, first.y, 1, first.height)
+    }
+    // Resting on a note's number shows the note there, for as long as the
+    // pointer stays on it or the note.
+    readonly property string hoveredLink: prose.hoveredLink || facing.hoveredLink
+    function hoverLink(link) {
+        if (link !== "" && backend.note(link) !== "" && !note.visible) {
+            notePeek.link = link
+            notePeek.restart()
+        } else if (link === "") {
+            notePeek.stop()
+            if (note.visible && note.peek)
+                noteUnpeek.restart()
+        }
+    }
+    Timer {
+        id: notePeek
+        property string link: ""
+        interval: 120
+        onTriggered: if (win.hoveredLink === link && !win.busy) win.openLink(link, true)
+    }
+    Timer {
+        id: noteUnpeek
+        // Time to cross from the words to the card.
+        interval: 400
+        onTriggered: if (note.peek && !note.hovered && win.hoveredLink === ""
+                         && (note.highlight < 0 || win.hoveredNote !== note.highlight)) note.close()
+    }
+    Timer {
+        id: highlightPeek
+        interval: 120
+        onTriggered: if (win.hoveredNote >= 0 && !win.busy) note.showHighlight(win.hoveredNote, true)
     }
     // The highlight with a note under the pointer, which the note's card
     // shows while the pointer rests there; -1 for none.
@@ -1273,7 +1461,7 @@ ApplicationWindow {
     // on screen, Enter opens the one chosen, and Escape lets it go.
     property var chosenLink: null
     function linksOnScreen() {
-        const top = view.contentY - prose.y + lineCover.top, bottom = view.contentY - prose.y + view.height - lineCover.bottom
+        const top = view.contentY - prose.y + lineCover.top, bottom = shownFoot()
         return backend.linksIn(prose.textDocument).filter(link => {
             const y = prose.positionToRectangle(link.start).y
             return y >= top && y < bottom
@@ -1528,7 +1716,7 @@ ApplicationWindow {
     Shortcut { sequence: "-"; enabled: win.reading; onActivated: win.resize(-1) }
     Shortcut { sequence: "0"; enabled: win.reading; onActivated: win.resize(0) }
     Shortcut { sequence: "W"; enabled: win.reading && backend.paged; onActivated: { win.fitWidth = !win.fitWidth; win.zoom = 1; Qt.callLater(win.restore) } }
-    Shortcut { sequence: "D"; enabled: win.reading && backend.paged; onActivated: backend.spread = !backend.spread }
+    Shortcut { sequence: "D"; enabled: win.reading; onActivated: backend.paged ? backend.spread = !backend.spread : win.turnFacingPages() }
     Shortcut { sequence: "I"; enabled: win.reading && backend.paged; onActivated: backend.tintPages = !backend.tintPages }
     Shortcut {
         sequence: "S"
@@ -2474,8 +2662,10 @@ ApplicationWindow {
                             }
                         ]
 
+                        // Left out of the pictures the words are cut from.
                         Rectangle {
                             anchors.fill: parent
+                            visible: win.turnKind !== "flow" && win.pendingTurn?.kind !== "flow"
                             color: theme.background
                         }
 
@@ -2603,7 +2793,7 @@ ApplicationWindow {
                                     placedY = contentY
                                     // The last page can start a little before the
                                     // scroll limit, with space below the last line.
-                                    const last = backend.inLastReadingSection && contentY >= win.lastPageTop - 1
+                                    const last = backend.inLastReadingSection && contentY >= win.pageTops[win.openingAt(win.lastPageTop)] - 1
                                     backend.position = last ? 1 : contentY / (contentHeight - height)
                                     win.tellCharacter()
                                     if (win.speaker.active && !win.voiceTurning)
@@ -2674,117 +2864,26 @@ ApplicationWindow {
                                 prose: prose
                             }
 
-                            // A flowing book's chapter, in the theme's colors and the
-                            // reading text size. Read-only, but its words can be selected.
-                            TextEdit {
+                            // A flowing book's chapter, on the page being read.
+                            ChapterText {
                                 id: prose
                                 objectName: "prose"
                                 Accessible.name: backend.chapterLabel || backend.title
                                 readonly property int margin: 40
                                 visible: !backend.paged
-                                x: (view.width - width) / 2
+                                // Of two pages the first is on the left, or on the
+                                // right in a book read that way.
+                                x: (view.width - win.textWidth) / 2 + (win.openAtTwo && backend.rightToLeft ? width + win.gutter : 0)
                                 y: margin + win.pageBalance
-                                width: Math.max(200, Math.min(view.width - 2 * 32, win.readingSize * win.columnChars))
+                                width: win.openAtTwo ? Math.floor(Math.min(win.roomForPage, win.readingSize * win.columnChars))
+                                                     : Math.max(200, Math.min(view.width - 2 * win.pageSide, win.readingSize * win.columnChars))
                                 text: backend.text
-                                textFormat: backend.textFormat
-                                baseUrl: backend.baseUrl
-                                readOnly: true
-                                selectByMouse: true
-                                persistentSelection: true
-                                // Never the keyboard's: the keys turn pages.
-                                activeFocusOnPress: false
-                                wrapMode: TextEdit.Wrap
-                                font.pixelSize: win.readingSize
-                                font.family: backend.typefaceFamily
-                                color: theme.foreground
-                                selectionColor: win.proseAgain ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.996) : theme.accent
-                                selectedTextColor: theme.accentForeground
-                                readonly property real paragraphGap: Math.round(win.readingSize * 0.75)
-                                function typeset() { backend.typeset(textDocument, win.lineHeight, paragraphGap, backend.justify) }
-                                onTextChanged: {
-                                    backend.loadImages(textDocument)
-                                    typeset()
-                                    win.paintHighlights()
-                                }
-                                // The end of a selection made with the mouse, or a click on a highlight.
-                                PointHandler {
-                                    acceptedButtons: Qt.LeftButton
-                                    onActiveChanged: {
-                                        if (active)
-                                            return
-                                        if (prose.selectedText.trim() !== "" && !win.chosenLink && !win.finding) {
-                                            win.showSelectionBar(-1)
-                                        } else if (prose.selectedText === "" && prose.hoveredLink === "") {
-                                            const at = backend.highlightAt(prose.positionAt(point.position.x, point.position.y))
-                                            if (at >= 0)
-                                                win.showSelectionBar(at)
-                                            // While listening, a click takes the voice to the sentence.
-                                            else if (win.speaker.active && !win.busy)
-                                                win.speaker.moveTo(prose.positionAt(point.position.x, point.position.y))
-                                        }
-                                    }
-                                }
                                 // Text set shorter leaves the view's height as it was, held by
                                 // the old last page, so its own height splits the pages again.
                                 onHeightChanged: Qt.callLater(win.restore)
-                                onParagraphGapChanged: typeset()
-                                Connections {
-                                    target: backend
-                                    function onSettingsChanged() { prose.typeset() }
-                                    function onHighlightsChanged() { win.paintHighlights() }
-                                }
-                                Connections {
-                                    target: theme
-                                    function onChanged() { win.paintHighlights() }
-                                }
-                                onLinkActivated: link => win.openLink(link)
-                                // Resting on a note's number shows the note there,
-                                // for as long as the pointer stays on it or the note.
-                                onLinkHovered: link => {
-                                    if (link !== "" && backend.note(link) !== "" && !note.visible) {
-                                        notePeek.link = link
-                                        notePeek.restart()
-                                    } else if (link === "") {
-                                        notePeek.stop()
-                                        if (note.visible && note.peek)
-                                            noteUnpeek.restart()
-                                    }
-                                }
-                                Timer {
-                                    id: notePeek
-                                    property string link: ""
-                                    interval: 120
-                                    onTriggered: if (prose.hoveredLink === link && !win.busy) win.openLink(link, true)
-                                }
-                                Timer {
-                                    id: noteUnpeek
-                                    // Time to cross from the words to the card.
-                                    interval: 400
-                                    onTriggered: if (note.peek && !note.hovered && prose.hoveredLink === ""
-                                                     && (note.highlight < 0 || win.hoveredNote !== note.highlight)) note.close()
-                                }
-
-                                HoverHandler {
-                                    cursorShape: prose.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
-                                    onPointChanged: win.hoverHighlight(point.position)
-                                    onHoveredChanged: if (!hovered) win.hoverHighlight(null)
-                                }
-                                Timer {
-                                    id: highlightPeek
-                                    interval: 120
-                                    onTriggered: if (win.hoveredNote >= 0 && !win.busy) note.showHighlight(win.hoveredNote, true)
-                                }
                             }
 
-                            Rectangle {
-                                objectName: "wordLine"
-                                visible: voiceMarks.covered
-                                x: voiceMarks.x + voiceMarks.word.x + 3
-                                y: voiceMarks.y + voiceMarks.word.y + voiceMarks.word.height - 3
-                                width: voiceMarks.word.width - 6
-                                height: 3
-                                color: theme.light ? theme.foreground : theme.background
-                            }
+                            WordLine { marks: voiceMarks }
                         }
 
                         // The lines the view's edges cut through, hidden. The
@@ -2802,6 +2901,72 @@ ApplicationWindow {
                             height: lineCover.bottom
                             visible: height > 0
                             color: theme.background
+                        }
+
+                        // Under a word being said that a highlight's color covers.
+                        component WordLine: Rectangle {
+                            required property VoiceMarks marks
+                            objectName: "wordLine"
+                            visible: marks.covered
+                            x: marks.x + marks.word.x + 3
+                            y: marks.y + marks.word.y + marks.word.height - 3
+                            width: marks.word.width - 6
+                            height: 3
+                            color: theme.light ? theme.foreground : theme.background
+                        }
+
+                        // What the voice is saying on the page beside it, under its
+                        // text, with room for the marks to reach past the words.
+                        Item {
+                            readonly property int room: 8
+                            visible: facingPage.shown
+                            x: facingPage.x - room
+                            y: facingPage.y
+                            width: facingPage.width + 2 * room
+                            height: facingPage.height
+                            clip: true
+                            VoiceMarks {
+                                id: facingMarks
+                                objectName: "facingMarks"
+                                // Both pages are set alike, so either's text will do.
+                                prose: prose
+                                x: parent.room
+                                y: -facingPage.from
+                            }
+                        }
+
+                        // The page beside it, of a book open at two: the same chapter
+                        // from where the first page ends, and no further than its own
+                        // last line. Over the covers, which are the first page's.
+                        Item {
+                            id: facingPage
+                            objectName: "facingPage"
+                            readonly property int index: win.openAtTwo ? win.openingAt(view.contentY) + 1 : -1
+                            readonly property bool shown: index > 0 && index < win.pageTops.length
+                            readonly property real from: shown ? win.pageTops[index] : 0
+                            visible: shown
+                            x: prose.x + (backend.rightToLeft ? -1 : 1) * (prose.width + win.gutter)
+                            y: prose.y
+                            width: prose.width
+                            height: Math.max(0, Math.min(win.pageFoot(index) - from, view.height - y))
+                            clip: true
+                            ChapterText {
+                                id: facing
+                                objectName: "facing"
+                                // The first page's text is the whole chapter's already.
+                                Accessible.ignored: true
+                                y: -facingPage.from
+                                width: prose.width
+                                text: win.openAtTwo ? backend.text : ""
+                                onTextChanged: {
+                                    win.proseFrames = 2
+                                    win.matchSelection(prose)
+                                }
+                            }
+                            WordLine {
+                                marks: facingMarks
+                                x: marks.word.x + 3
+                            }
                         }
 
                         // A ribbon on a bookmarked page, as on a book's corner.
@@ -2861,7 +3026,7 @@ ApplicationWindow {
                         live: false
                         width: stage.width
                         height: stage.height
-                        x: win.turnKind === "" ? -width - 64
+                        x: win.turnKind === "" || win.turnKind === "flow" ? -width - 64
                          : win.turnKind === "slide" ? -win.turnSide * width * win.turnProgress
                          : win.turnKind === "cover" && win.turnDirection < 0 ? -win.turnSide * width * win.turnProgress : 0
                         z: stage.front ? 0 : 1
@@ -2886,50 +3051,97 @@ ApplicationWindow {
                         }
                     }
 
+                    // The words going from one page to two, or back. The page
+                    // as it now is waits out of sight until they are there.
+                    ShaderEffectSource {
+                        id: landing
+                        visible: win.turnKind === "flow"
+                        sourceItem: visible ? stage : null
+                        hideSource: visible
+                        x: -width - 64
+                        width: stage.width
+                        height: stage.height
+                        textureSize: snapshot.textureSize
+                    }
+                    TextFlow {
+                        id: flow
+                        objectName: "flow"
+                        anchors.fill: parent
+                        visible: win.turnKind === "flow"
+                        before: snapshot
+                        after: landing
+                        progress: win.turnProgress
+                    }
+
                     // The page turning over casts a soft shadow on the page
-                    // beneath, beside its edge, longer the higher it stands.
+                    // beneath, beside its edge, longer the higher it stands. Open
+                    // at two, it falls ahead of the page on either side of the
+                    // spine, and is gone as the page stands straight up.
                     Rectangle {
+                        id: turnShadow
+                        readonly property real reach: win.flipReach(win.turnOver)
+                        readonly property real edge: win.turnSpine + win.turnFrom * (win.openAtTwo ? reach : Math.max(0, reach))
+                        readonly property bool toLeft: win.openAtTwo && (win.turnFrom > 0) === (win.turnOver > 0.5)
                         visible: win.turnKind === "flip"
                         z: 1.5
-                        x: win.turnSpine + Math.max(0, win.flipReach(win.turnOver))
+                        x: toLeft ? edge - width : edge
                         width: win.turnLeaf * 0.3 * Math.sin(win.turnOver * Math.PI)
                         height: parent.height
                         opacity: 0.45 * Math.sin(win.turnOver * Math.PI)
+                                 * (win.openAtTwo ? Math.min(1, 2 * Math.abs(Math.cos(win.turnOver * Math.PI))) : 1)
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
-                            GradientStop { position: 0; color: "black" }
-                            GradientStop { position: 1; color: "transparent" }
+                            GradientStop { position: 0; color: turnShadow.toLeft ? "transparent" : "black" }
+                            GradientStop { position: 1; color: turnShadow.toLeft ? "black" : "transparent" }
                         }
+                    }
+
+                    // A picture of what is on one side of the spine.
+                    component Half: ShaderEffectSource {
+                        // 1 for the right of the spine, -1 for the left.
+                        property int side: 1
+                        width: win.turnLeaf
+                        height: turnArea.height
+                        x: side > 0 ? win.turnSpine : win.turnSpine - width
+                        sourceRect: Qt.rect(x, 0, width, height)
+                        textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+                    }
+
+                    // Open at two, the page the turning one lands on, as it was
+                    // until it's covered. The other side already shows the page
+                    // that comes to light under the one turning.
+                    Half {
+                        objectName: "stillPage"
+                        visible: win.turnKind === "flip" && win.openAtTwo
+                        sourceItem: visible ? snapshot : null
+                        hideSource: visible
+                        side: win.turnDirection > 0 ? -win.turnFrom : win.turnFrom
+                        z: 1
                     }
 
                     // The page turning over, from the spine to its edge. Going
                     // forward it's the page being left; going back, the page
                     // before, coming over from the left. It lifts toward the
-                    // reader, shows its back as it passes the spine, and is
-                    // gone as it lies down on the other side.
-                    ShaderEffectSource {
+                    // reader and shows its back as it passes the spine. One page
+                    // alone has no page on the left to land on, and is gone as
+                    // it lies down on the other side.
+                    Half {
                         id: leaf
                         objectName: "leaf"
                         readonly property bool turning: win.turnKind === "flip"
                         readonly property bool back: win.turnOver > 0.5
-                        visible: turning
+                        visible: turning && !(win.openAtTwo && back)
                         sourceItem: turning ? (win.turnDirection > 0 ? snapshot : stage) : null
-                        hideSource: turning
-                        sourceRect: Qt.rect(win.turnSpine, 0, win.turnLeaf, turnArea.height)
-                        x: win.turnSpine
+                        hideSource: turning && !win.openAtTwo
+                        side: win.turnFrom
                         z: 2
-                        width: win.turnLeaf
-                        height: turnArea.height
-                        textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
-                        // One page is shown at a time, so there's no page on the
-                        // left for it to land on: it goes as it passes the spine.
-                        opacity: Math.max(0, Math.min(1, 1 - (win.turnOver - 0.5) / 0.22))
+                        opacity: win.openAtTwo ? 1 : Math.max(0, Math.min(1, 1 - (win.turnOver - 0.5) / 0.22))
                         transform: Rotation {
-                            origin.x: 0
+                            origin.x: leaf.side > 0 ? 0 : leaf.width
                             origin.y: leaf.height / 2
                             distanceToPlane: 5 * win.turnLeaf
                             axis { x: 0; y: 1; z: 0 }
-                            angle: -180 * win.turnOver
+                            angle: -180 * win.turnOver * leaf.side
                         }
 
                         // The back of the page: the words through the paper.
@@ -2939,16 +3151,37 @@ ApplicationWindow {
                             color: theme.background
                             opacity: 0.9
                         }
-                        // Standing up off the book, it catches less light
-                        // toward its free edge.
-                        Rectangle {
-                            anchors.fill: parent
-                            opacity: 0.45 * Math.sin(win.turnOver * Math.PI)
-                            gradient: Gradient {
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0; color: "transparent" }
-                                GradientStop { position: 1; color: "black" }
-                            }
+                        LeafShade { edgeOnRight: leaf.side > 0 }
+                    }
+                    // Its back, open at two: the page that will lie on the other
+                    // side, or, going back, the one that lay there.
+                    Half {
+                        id: leafBack
+                        objectName: "leafBack"
+                        visible: leaf.turning && win.openAtTwo && leaf.back
+                        sourceItem: visible ? (win.turnDirection > 0 ? stage : snapshot) : null
+                        side: -win.turnFrom
+                        z: 2
+                        transform: Rotation {
+                            origin.x: leafBack.side > 0 ? 0 : leafBack.width
+                            origin.y: leafBack.height / 2
+                            distanceToPlane: 5 * win.turnLeaf
+                            axis { x: 0; y: 1; z: 0 }
+                            angle: -180 * (1 - win.turnOver) * leafBack.side
+                        }
+                        LeafShade { edgeOnRight: leafBack.side > 0 }
+                    }
+                    // Standing up off the book, a page catches less light toward
+                    // its free edge.
+                    component LeafShade: Rectangle {
+                        id: shade
+                        property bool edgeOnRight: true
+                        anchors.fill: parent
+                        opacity: 0.45 * Math.sin(win.turnOver * Math.PI)
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: shade.edgeOnRight ? "transparent" : "black" }
+                            GradientStop { position: 1; color: shade.edgeOnRight ? "black" : "transparent" }
                         }
                     }
                 }
@@ -3342,7 +3575,7 @@ ApplicationWindow {
             onRunningChanged: if (!running) bookshelf.takingPreview = false
             anchors.fill: parent
             reader: readerPane
-            column: backend.paged ? 0 : prose.width + 64
+            column: backend.paged ? 0 : win.textWidth + 64
             footer: statusBar.visible ? statusBar.height : 0
             header: backTo.visible ? backTo.height : 0
         }
@@ -3670,8 +3903,8 @@ ApplicationWindow {
             if (found.length > 0) {
                 const first = prose.positionToRectangle(found[0].start)
                 const last = prose.positionToRectangle(Math.max(found[0].start, found[0].end - 1))
-                const top = prose.mapToItem(Overlay.overlay, first.x, first.y)
-                const end = prose.mapToItem(Overlay.overlay, last.x + last.width, last.y + last.height)
+                const top = win.onScreen(first.x, first.y)
+                const end = win.onScreen(last.x + last.width, last.y + last.height)
                 anchorX = (top.x + Math.max(end.x, top.x + 6)) / 2
                 anchorTop = top.y
                 anchorBottom = end.y
@@ -3691,7 +3924,7 @@ ApplicationWindow {
             highlight = index
             peek = peeking === true
             const r = win.textAnchor(h.start, h.end, true)
-            const top = prose.mapToItem(Overlay.overlay, r.x, r.y)
+            const top = win.onScreen(r.x, r.y)
             anchorX = top.x
             anchorTop = top.y
             anchorBottom = top.y + r.height

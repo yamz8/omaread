@@ -55,6 +55,7 @@
         <file alias="Bookshelf.qml">Bookshelf.qml</file>
         <file alias="BookOpening.qml">BookOpening.qml</file>
         <file alias="BookPage.qml">BookPage.qml</file>
+        <file alias="ChapterText.qml">ChapterText.qml</file>
         <file alias="ContentsDialog.qml">ContentsDialog.qml</file>
         <file alias="NotebookDialog.qml">NotebookDialog.qml</file>
         <file alias="DialogBackground.qml">DialogBackground.qml</file>

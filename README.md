@@ -20,7 +20,7 @@ If you're writing a note, the new book waits until you keep the note with `Ctrl+
 
 An EPUB is set the way the book itself sets it, from its own stylesheet: first-line indents, small capitals, centered headings, scene breaks, epigraphs, and the indented lines of poems. Its colors and typeface are left out, so every book follows the theme and your reading settings: `S` chooses serif, sans or any font installed, the text size, line spacing, column width, and ragged or justified lines. Title pages drawn in black ink take the theme's text color.
 
-A book is read in pages, as in Kindle: each holds the whole lines that fit between the same margins, and the next begins with the line that didn't. `Space`, the arrow keys, a notch of the mouse wheel or a swipe on the touchpad turns exactly one page, and back from a chapter's first page is the last page of the one before; `A`, or Page turn in the reading settings, chooses how pages turn; as on a Kindle, they change at once until one is picked. A footnote opens in a card at its number when the number is chosen, or while the pointer rests on it, so reading never leaves the line.
+A book is read in pages, as in Kindle: each holds the whole lines that fit between the same margins, and the next begins with the line that didn't. `Space`, the arrow keys, a notch of the mouse wheel or a swipe on the touchpad turns exactly one page, and back from a chapter's first page is the last page of the one before; `A`, or Page turn in the reading settings, chooses how pages turn; as on a Kindle, they change at once until one is picked. `D`, or Pages in the reading settings, opens the book at two pages side by side, as a printed one lies, where the window is wide enough for both, and each turn then goes on by two. A footnote opens in a card at its number when the number is chosen, or while the pointer rests on it, so reading never leaves the line.
 
 Like a printed book's running head, the footer names the part and chapter, "Part II · V", at the start of the line, and tells the time left in the chapter at the end, at your own reading pace, which it learns as you read. `P` switches it to the time left in the book, the page, or the percent read. Pages are counted as `Space` turns them, at your window's size and settings, and progress counts only the book's own text, by its words, so title pages and endnotes don't move it.
 
@@ -72,7 +72,8 @@ omaread skill install               # teach coding agents to use these commands
 | `→` `←` | Next or previous page; the other way round in a book read right to left |
 | `↓` `↑` `J` `K` | Next or previous page; scroll a PDF or comic |
 | `]` `[` `Home` `End` | Next, previous, first or last section |
-| `S` | Reading settings: typeface, text size, line spacing, column, alignment |
+| `S` | Reading settings: typeface, text size, line spacing, column, one page or two, alignment |
+| `D` | One page, or two side by side |
 | `L` | Read aloud from this page, or pause; `Esc` stops |
 | `Shift+→` `Shift+←` | Listening: on or back a sentence |
 | `<` `>` | Listening: slower or faster |
@@ -98,7 +99,7 @@ omaread skill install               # teach coding agents to use these commands
 
 | Comics and PDFs | |
 | --- | --- |
-| `D` `W` `I` | Two pages side by side, fit to the width, tint like the theme |
+| `W` `I` | Fit to the width, tint like the theme |
 | `C` | Trim the white margins |
 | `V` | Panel by panel, or whole pages |
 | `R` | Right to left, as manga, or left to right |

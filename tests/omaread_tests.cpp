@@ -23,6 +23,7 @@
 #include <QtConcurrent>
 #include <QtTest>
 
+#include <QAbstractTextDocumentLayout>
 #include <QAccessible>
 #include <QBuffer>
 #include <QPainter>
@@ -44,6 +45,7 @@
 #include "speaker.h"
 #include "speech.h"
 #include "stylesheet.h"
+#include "textflow.h"
 #include "theme.h"
 #include "themefade.h"
 #include "translator.h"
@@ -406,7 +408,7 @@ QString writeNotedEpub(const QString &folder) {
 // files put in beside them.
 QString writeChapterEpub(const QString &path, const QByteArray &body, const QByteArray &css = {},
                          const QByteArray &title = "Fixture", const QList<QPair<QString, QByteArray>> &more = {},
-                         const QByteArray &manifest = {}) {
+                         const QByteArray &manifest = {}, const QByteArray &direction = "default") {
     const QByteArray chapter = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
         "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>One</title>"
         "<link rel=\"stylesheet\" href=\"style.css\"/></head><body>" + body + "</body></html>";
@@ -415,7 +417,7 @@ QString writeChapterEpub(const QString &path, const QByteArray &body, const QByt
         "<dc:title>" + title + "</dc:title></metadata><manifest>"
         "<item id=\"one\" href=\"one.xhtml\" media-type=\"application/xhtml+xml\"/>"
         "<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>" + manifest + "</manifest>"
-        "<spine><itemref idref=\"one\"/></spine></package>";
+        "<spine page-progression-direction=\"" + direction + "\"><itemref idref=\"one\"/></spine></package>";
     const QByteArray container = "<?xml version=\"1.0\"?><container version=\"1.0\" "
         "xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles>"
         "<rootfile full-path=\"content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
@@ -996,6 +998,119 @@ private slots:
         QTest::keyClick(window, Qt::Key_N);
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY(!voice.calls().contains("use best"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowFollowsTheVoiceAcrossTwoPages() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        FakeVoice voice;
+        SilentOutput output;
+        Backend backend(dir.path() + "/state", &picker);
+        Speaker &speaker = *backend.speaker();
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        window->resize(1400, 600);
+        QTRY_VERIFY(window->property("settled").toBool() && window->width() == 1400);
+        backend.setTransition("none");
+        backend.setFacingPages(true);
+        QByteArray book = "# One\n\n";
+        for (int i = 0; i < 300; ++i)
+            book += "Sentence number " + QByteArray::number(i) + " of the chapter is here. ";
+        backend.openFile(writeText(files.filePath("listen.md"), book));
+        QTRY_VERIFY(backend.isOpen() && !item(window->contentItem(), "opening")->property("running").toBool());
+        auto *view = item(window->contentItem(), "view");
+        auto *prose = item(window->contentItem(), "prose");
+        auto *facingPage = item(window->contentItem(), "facingPage");
+        auto *facing = item(window->contentItem(), "facing");
+        auto *mark = item(item(window->contentItem(), "facingMarks"), "wordMark");
+        const auto tops = [&] { return window->property("pageTops").toList(); };
+        const auto at = [&] { return view->property("contentY").toDouble(); };
+        const auto placeOf = [&](int character) {
+            QRectF r;
+            QMetaObject::invokeMethod(prose, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, character));
+            return r;
+        };
+        // The page the word being said is on.
+        const auto page = [&] {
+            int on = 0;
+            while (on + 1 < tops().size() && placeOf(speaker.wordStart()).y() >= tops()[on + 1].toDouble() - 1)
+                ++on;
+            return on;
+        };
+        QTRY_VERIFY(facingPage->isVisible() && tops().size() > 5);
+
+        // Read on to the second page, both stay, and the word is marked there.
+        QTest::keyClick(window, Qt::Key_L);
+        QTRY_COMPARE(speaker.stateName(), QString("playing"));
+        const auto readTo = [&](int to) {
+            for (int i = 0; i < 200 && page() < to; ++i) {
+                if (!QTest::qWaitFor([&] { return output.queued.size() > 1; }))
+                    return false;
+                output.next();
+                QTest::qWait(25);
+            }
+            return page() == to;
+        };
+        QVERIFY(readTo(1));
+        QTest::qWait(100);
+        QCOMPARE(at(), 0.0);
+        QTRY_VERIFY(mark->isVisible() && mark->width() > 6);
+        const QRectF marked = mark->mapRectToItem(view, QRectF(0, 0, mark->width(), mark->height()));
+        const QRectF word = facing->mapRectToItem(view, placeOf(speaker.wordStart()));
+        QVERIFY2(std::abs(marked.x() + 3 - word.x()) < 1 && std::abs(marked.y() - word.y()) < 1,
+                 qPrintable(QString("%1,%2 for %3,%4").arg(marked.x()).arg(marked.y()).arg(word.x()).arg(word.y())));
+        // Past its end, both turn.
+        QVERIFY(readTo(2));
+        QTRY_COMPARE(at(), tops()[2].toDouble());
+
+        // A click on the second page takes the voice there, and nothing turns.
+        const QPointF spot = facing->mapToScene(QPointF(200, tops()[3].toDouble() + 90));
+        QTest::mouseClick(window, Qt::LeftButton, {}, spot.toPoint());
+        QTRY_COMPARE(page(), 3);
+        QTRY_COMPARE(speaker.stateName(), QString("playing"));
+        QTest::qWait(100);
+        QCOMPARE(at(), tops()[2].toDouble());
+        // Two pages turned by hand take the voice to the first of the next two.
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(at(), tops()[4].toDouble());
+        QTRY_COMPARE(page(), 4);
+
+        // One page again: the one with the word being said, wherever it was,
+        // and two again, with it on either. The same where one page is as
+        // wide as each of two, and where it's wider and the pages split anew.
+        QVERIFY(readTo(5));
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(speaker.stateName(), QString("paused"));
+        const int said = speaker.wordStart();
+        for (const int width : {1400, 1000}) {
+            window->resize(width, 600);
+            QTRY_COMPARE(view->width(), double(width));
+            QTRY_COMPARE(at(), tops()[page() - page() % 2].toDouble());
+            const double column = prose->width();
+            QTest::keyClick(window, Qt::Key_D);
+            QTRY_VERIFY(!facingPage->isVisible());
+            QCOMPARE(prose->width() > column + 1, width == 1000);
+            QTRY_COMPARE(at(), tops()[page()].toDouble());
+            QTest::qWait(100);
+            QCOMPARE(speaker.wordStart(), said);
+            QTest::keyClick(window, Qt::Key_D);
+            QTRY_VERIFY(facingPage->isVisible());
+            QTRY_COMPARE(at(), tops()[page() - page() % 2].toDouble());
+            QTest::qWait(100);
+            QCOMPARE(speaker.wordStart(), said);
+        }
+        speaker.stop();
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
@@ -3218,6 +3333,17 @@ private slots:
             QTest::keyClick(window, Qt::Key_Left);
             QCOMPARE(backend.typeface(), QString("sans"));
         }
+        // All of it shows in the smallest window, its rows closed up to fit.
+        QObject *shown = window->findChild<QObject *>("settings");
+        const QSize size = window->size();
+        const int roomy = shown->property("rowHeight").toInt();
+        window->resize(window->minimumSize());
+        QTRY_COMPARE(window->height(), window->minimumHeight());
+        QTRY_VERIFY(shown->property("rowHeight").toInt() < roomy);
+        QTRY_VERIFY2(shown->property("y").toDouble() >= 0, qPrintable(QString::number(shown->property("y").toDouble())));
+        QVERIFY(shown->property("rowHeight").toInt() >= 28);
+        window->resize(size);
+        QTRY_COMPARE(shown->property("rowHeight").toInt(), roomy);
         // Line spacing, the column, and justified lines, each two rows on.
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Down);
@@ -3525,6 +3651,349 @@ private slots:
         backend.close();
         QVERIFY(backend.library().first().toMap().value("finished").toBool());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void wordsGoFromOnePageToTwo() {
+        // Set anew at two pages, every word on view goes from the very place it
+        // had to the one it has, once, and words that were on no page come from
+        // beyond its edge.
+        QTextDocument document;
+        document.setDocumentMargin(0);
+        QString text;
+        for (int i = 0; i < 400; ++i)
+            text += QString("word%1%2").arg(i).arg(i % 23 == 22 ? "\n" : " ");
+        document.setPlainText(text);
+        const double height = 400;
+        const auto topOf = [&](int character) {
+            const QTextBlock block = document.findBlock(character);
+            const QTextLine line = block.layout()->lineForTextPosition(character - block.position());
+            const QRectF box = document.documentLayout()->blockBoundingRect(block);
+            return QPointF(box.left() + line.cursorToX(character - block.position()), box.top() + line.y());
+        };
+        document.setTextWidth(500);
+        const auto tops = Layout::split(document, height).tops;
+        QVERIFY(tops.size() > 2);
+        const QList<TextFlow::Page> one{{QPointF(150, 40), 0, tops[1] - 1}};
+        const auto before = TextFlow::linesOf(document, one, height);
+        QHash<int, QPointF> was;
+        for (const auto &line : before)
+            for (int word : line.words)
+                was[word] = topOf(word);
+
+        // As it is, nothing moves.
+        for (const auto &run : TextFlow::runsBetween(before, before, height)) {
+            QCOMPARE(run.from, run.to);
+            QCOMPARE(run.across, 0.0);
+        }
+
+        document.setTextWidth(330);
+        const auto narrow = Layout::split(document, height).tops;
+        QVERIFY(narrow.size() > 3);
+        const QList<TextFlow::Page> two{{QPointF(30, 40), 0, narrow[1] - 1}, {QPointF(440, 40), narrow[1], narrow[2] - 1}};
+        const auto after = TextFlow::linesOf(document, two, height);
+        const auto runs = TextFlow::runsBetween(before, after, height);
+        int end = -1, came = 0, together = 0;
+        for (const auto &run : runs) {
+            QVERIFY(run.start >= end && run.end > run.start);
+            end = run.end;
+            QVERIFY(run.left || run.arrives);
+            // At its own size all the way.
+            QVERIFY(std::abs(run.from.width() - run.to.width()) < 1);
+            QCOMPARE(run.from.height(), run.to.height());
+            QVERIFY(run.across >= 0 && run.across <= 1);
+            const QPointF at = topOf(run.start);
+            const bool second = at.y() >= two[1].from - 0.5;
+            if (run.arrives)
+                QVERIFY((run.to.topLeft() - (second ? QPointF(440 + at.x(), 40 + at.y() - two[1].from) : QPointF(30, 40) + at)).manhattanLength() < 0.01);
+            if (run.left) {
+                QVERIFY((run.from.topLeft() - (QPointF(150, 40) + was[run.start])).manhattanLength() < 0.01);
+            } else {
+                ++came;
+                QVERIFY(run.from.top() >= height - 1);
+            }
+            together += document.toPlainText().mid(run.start, run.end - run.start).trimmed().count(' ') > 0;
+        }
+        QVERIFY(came > 0 && together > 0);
+        // Every word on a page, before or after, is in one of them.
+        for (const auto *lines : {&before, &after})
+            for (const auto &line : *lines)
+                for (int word : line.shown ? line.words : QList<int>())
+                    QCOMPARE(std::count_if(runs.begin(), runs.end(), [&](const auto &run) { return word >= run.start && word < run.end; }), 1);
+    }
+
+    void windowOpensABookAtTwoPages() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        window->resize(1400, 800);
+        QTRY_VERIFY(window->property("settled").toBool() && window->width() == 1400);
+        backend.setTransition("none");
+        QString markdown = "## One\n";
+        for (int i = 0; i < 160; ++i)
+            markdown += QString("Mark%1 begins it. ").arg(i, 3, 10, QChar('0')) + QString("Words run on here. ").repeated(2 + i % 6) + "\n\n";
+        markdown += "## Two\nThe end.\n";
+        backend.openFile(writeText(files.filePath("pages.md"), markdown.toUtf8()));
+        QTRY_VERIFY(backend.isOpen());
+        QTRY_VERIFY(backend.pageCount() > 8 && !backend.countingPages());
+        auto *view = item(window->contentItem(), "view");
+        auto *prose = item(window->contentItem(), "prose");
+        auto *facingPage = item(window->contentItem(), "facingPage");
+        auto *facing = item(window->contentItem(), "facing");
+        auto *where = item(window->contentItem(), "where");
+        const auto tops = [&] { return window->property("pageTops").toList(); };
+        const auto at = [&] { return view->property("contentY").toDouble(); };
+        const auto place = [&](int character) {
+            QRectF r;
+            QMetaObject::invokeMethod(prose, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, character));
+            return r;
+        };
+        // One page until it is asked for.
+        QVERIFY(!backend.facingPages());
+        QVERIFY(!facingPage->isVisible());
+        QTest::keyClick(window, Qt::Key_D);
+        QVERIFY(backend.facingPages());
+        QTRY_VERIFY(facingPage->isVisible());
+        QTRY_COMPARE(tops().size(), backend.pageCount() - 1);
+        QTRY_VERIFY(!backend.countingPages());
+        QVERIFY(tops().size() > 8);
+        // Clear of each other, as far from the window's middle, and level: the
+        // second page starts with the first line the first had no room for.
+        const double middle = view->width() / 2;
+        QCOMPARE(middle - (prose->x() + prose->width()), facingPage->x() - middle);
+        QVERIFY(facingPage->x() - middle >= 32);
+        QCOMPARE(facingPage->y(), prose->y());
+        QCOMPARE(facingPage->property("from").toDouble(), tops()[1].toDouble());
+        QCOMPARE(facing->height(), prose->height());
+        for (const int character : {10, 900, 4000}) {
+            QRectF r;
+            QMetaObject::invokeMethod(facing, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, character));
+            QCOMPARE(r, place(character));
+        }
+        // It ends above the line the next page starts with.
+        QVERIFY(facingPage->property("from").toDouble() + facingPage->height() < tops()[2].toDouble());
+
+        // Each turn goes on by two, by the keys or the wheel over either page.
+        backend.setProgressShows("page");
+        QTRY_VERIFY2(where->property("text").toString().startsWith("Pages 1–2 of "), qPrintable(where->property("text").toString()));
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(at(), tops()[2].toDouble());
+        QCOMPARE(facingPage->property("from").toDouble(), tops()[3].toDouble());
+        QTRY_VERIFY(where->property("text").toString().startsWith("Pages 3–4 of "));
+        const QPointF onSecond(facingPage->x() + 100, 300);
+        sendScroll(window, onSecond, -15, -120, Qt::NoScrollPhase);
+        QTRY_COMPARE(at(), tops()[4].toDouble());
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(at(), tops()[2].toDouble());
+
+        // A bookmark is on these two pages, not the next.
+        QTest::keyClick(window, Qt::Key_B);
+        QTRY_VERIFY(window->property("bookmarkHere").toBool());
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(!window->property("bookmarkHere").toBool());
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_VERIFY(window->property("bookmarkHere").toBool());
+
+        // A passage running over from the first page to the second is chosen
+        // with one drag, from either end.
+        const double fold = tops()[3].toDouble();
+        const QPoint low = prose->mapToScene(QPointF(120, fold - 20)).toPoint();
+        const QPoint high = facing->mapToScene(QPointF(200, fold + 12)).toPoint();
+        QVERIFY(low.x() < middle && high.x() > middle && high.y() < low.y());
+        int foldAt = 0;
+        QMetaObject::invokeMethod(prose, "positionAt", Q_RETURN_ARG(int, foldAt), Q_ARG(qreal, 0.0), Q_ARG(qreal, fold + 8));
+        QObject *bar = window->findChild<QObject *>("selectionBar");
+        QString chosen;
+        for (const auto &[from, to] : {std::pair{low, high}, std::pair{high, low}}) {
+            QTest::mousePress(window, Qt::LeftButton, {}, from);
+            for (int step = 1; step <= 6; ++step) {
+                QTest::mouseMove(window, from + (to - from) * step / 6);
+                QCoreApplication::processEvents();
+            }
+            QTest::mouseRelease(window, Qt::LeftButton, {}, to);
+            QTRY_VERIFY(bar->property("visible").toBool());
+            QVERIFY(prose->property("selectionStart").toInt() < foldAt);
+            QVERIFY(prose->property("selectionEnd").toInt() > foldAt);
+            const QString text = prose->property("selectedText").toString();
+            QCOMPARE(facing->property("selectedText").toString(), text);
+            // The same words, whichever way they were dragged over.
+            if (!chosen.isEmpty())
+                QCOMPARE(text, chosen);
+            chosen = text;
+            if (from == low)
+                QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(from == high || !bar->property("visible").toBool());
+        }
+        QTest::keyClick(window, Qt::Key_H);
+        QCOMPARE(backend.highlights().size(), 1);
+        QCOMPARE(backend.highlights()[0].toMap().value("text").toString().simplified(), chosen.simplified());
+        // Painted on both, and a click on its end opens the bar over that page.
+        for (auto *page : {prose, facing}) {
+            QTextCursor cursor(page->property("textDocument").value<QQuickTextDocument *>()->textDocument());
+            cursor.setPosition(foldAt + 2);
+            QVERIFY(cursor.charFormat().hasProperty(QTextFormat::BackgroundBrush));
+        }
+        if (bar->property("visible").toBool())
+            QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(window->property("reading").toBool());
+        QCOMPARE(prose->property("selectedText").toString(), QString());
+        QCOMPARE(facing->property("selectedText").toString(), QString());
+        QTest::mouseClick(window, Qt::LeftButton, {}, high - QPoint(60, 0));
+        QTRY_VERIFY(bar->property("visible").toBool());
+        QCOMPARE(bar->property("highlight").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(window->property("reading").toBool());
+        // Words on the second page have the bar over that page.
+        const QPoint word = facing->mapToScene(QPointF(120, fold + 100)).toPoint();
+        QTest::mouseDClick(window, Qt::LeftButton, {}, word);
+        QTRY_VERIFY(bar->property("visible").toBool());
+        QVERIFY(bar->property("anchorX").toDouble() > middle);
+        QVERIFY(std::abs(bar->property("anchorY").toDouble() - word.y()) < 60);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(window->property("reading").toBool());
+
+        // A match on a second page opens the book at the page before it.
+        QString words;
+        QMetaObject::invokeMethod(prose, "getText", Q_RETURN_ARG(QString, words), Q_ARG(int, 0), Q_ARG(int, prose->property("length").toInt()));
+        int sixth = 0;
+        QMetaObject::invokeMethod(prose, "positionAt", Q_RETURN_ARG(int, sixth), Q_ARG(qreal, 0.0), Q_ARG(qreal, tops()[5].toDouble() + 8));
+        const QString mark = words.mid(words.indexOf("Mark", sixth), 7);
+        backend.find(mark);
+        QTRY_COMPARE(backend.hitCount(), 1);
+        QTRY_COMPARE(at(), tops()[4].toDouble());
+        QTRY_COMPARE(facing->property("selectedText").toString(), mark);
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        // Back from the next chapter's start is this one's last two pages, or
+        // its last with nothing beside it.
+        QTest::keyClick(window, Qt::Key_End);
+        QTRY_COMPARE(backend.section(), 1);
+        QTRY_COMPARE(backend.progress(), 1.0);
+        QTRY_VERIFY(!facingPage->isVisible());
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(backend.section(), 0);
+        QTRY_COMPARE(at(), tops()[(tops().size() - 1) / 2 * 2].toDouble());
+        QCOMPARE(facingPage->isVisible(), tops().size() % 2 == 0);
+
+        // One page again in a window without the room, though the choice
+        // stays, and D says why nothing changes.
+        QTest::keyClick(window, Qt::Key_Home);
+        QTRY_COMPARE(at(), 0.0);
+        window->resize(700, 800);
+        QTRY_VERIFY(!facingPage->isVisible());
+        QVERIFY(backend.facingPages());
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(at(), tops()[1].toDouble());
+        QTest::keyClick(window, Qt::Key_D);
+        QVERIFY(!backend.facingPages());
+        QTest::keyClick(window, Qt::Key_D);
+        QCOMPARE(window->property("toast").toString(), QString("Two pages need a wider window"));
+        window->resize(1400, 800);
+        QTRY_VERIFY(facingPage->isVisible());
+        // A comic's two pages are another choice, and both are kept.
+        QVERIFY(!backend.spread());
+        backend.save();
+        Backend again(dir.path() + "/state", &picker);
+        QVERIFY(again.facingPages());
+        QVERIFY(!again.spread());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowReachesTheEndAtTwoPages() {
+        // A book whose last two pages are on view together is read to its end
+        // there, and at one page again, the first of them is where the reader is.
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        // Wide enough that the lines are as long at one page as at two.
+        window->resize(2400, 700);
+        QTRY_VERIFY(window->property("settled").toBool() && window->width() == 2400);
+        backend.setTransition("none");
+        backend.setFacingPages(true);
+        auto *view = item(window->contentItem(), "view");
+        auto *facingPage = item(window->contentItem(), "facingPage");
+        const auto tops = [&] { return window->property("pageTops").toList(); };
+        // As many paragraphs as fill an even number of pages, more than two.
+        for (int paragraphs = 24; paragraphs < 60; ++paragraphs) {
+            const QString title = QString("End %1").arg(paragraphs);
+            QByteArray text = "# " + title.toUtf8() + "\n\n";
+            for (int i = 0; i < paragraphs; ++i)
+                text += QByteArray("Words run on here, one after another. ").repeated(5) + "\n\n";
+            backend.openFile(writeText(files.filePath(title + ".md"), text));
+            QTRY_COMPARE(backend.title(), title);
+            QTRY_VERIFY(backend.pageCount() > 0 && !backend.countingPages());
+            QTRY_COMPARE(tops().size(), backend.pageCount());
+            if (tops().size() > 2 && tops().size() % 2 == 0)
+                break;
+        }
+        const int count = int(tops().size());
+        QVERIFY(count > 2 && count % 2 == 0);
+        for (int i = 2; i < count; i += 2) {
+            QVERIFY(backend.progress() < 1);
+            QTest::keyClick(window, Qt::Key_Space);
+            QTRY_COMPARE(view->property("contentY").toDouble(), tops()[i].toDouble());
+        }
+        QVERIFY(facingPage->isVisible());
+        QCOMPARE(backend.progress(), 1.0);
+        QTest::keyClick(window, Qt::Key_D);
+        QTRY_VERIFY(!facingPage->isVisible());
+        QTRY_COMPARE(view->property("contentY").toDouble(), tops()[count - 2].toDouble());
+    }
+
+    void windowOpensARightToLeftBookAtTwoPages() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        window->resize(1400, 800);
+        QTRY_VERIFY(window->property("settled").toBool() && window->width() == 1400);
+        backend.setTransition("none");
+        backend.setFacingPages(true);
+        const QString path = files.filePath("rtl.epub");
+        QVERIFY(!writeChapterEpub(path, QByteArray("<p>Words run on here, one after another, to fill the page.</p>").repeated(200),
+                                  {}, "Right", {}, {}, "rtl").isEmpty());
+        backend.openFile(path);
+        QTRY_VERIFY(backend.isOpen());
+        auto *view = item(window->contentItem(), "view");
+        auto *prose = item(window->contentItem(), "prose");
+        auto *facingPage = item(window->contentItem(), "facingPage");
+        QTRY_VERIFY(facingPage->isVisible());
+        const auto tops = [&] { return window->property("pageTops").toList(); };
+        QTRY_VERIFY(tops().size() > 4);
+        // The first page is on the right, and the next two are to the left.
+        QVERIFY(prose->x() >= facingPage->x() + facingPage->width() + 64);
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(view->property("contentY").toDouble(), tops()[2].toDouble());
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(view->property("contentY").toDouble(), 0.0);
+        // Turned over, the page goes from the left of the spine to the right.
+        auto *leaf = item(window->contentItem(), "leaf");
+        backend.setTransition("flip");
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_VERIFY(leaf->isVisible());
+        QCOMPARE(leaf->x() + leaf->width(), window->property("turnSpine").toDouble());
+        QCOMPARE(window->property("turnSpine").toDouble(), std::round(view->width() / 2));
+        QTRY_VERIFY(!leaf->isVisible());
+        QTRY_VERIFY(!window->property("turning").toBool());
+        QCOMPARE(view->property("contentY").toDouble(), tops()[2].toDouble());
     }
 
     void windowFinishesBeforeTheColophon_data() {
@@ -4635,10 +5104,10 @@ private slots:
         QTRY_VERIFY(prose->property("length").toInt() > 10000);
 
         // How much of the page is ink: the text's color where its lines stand.
-        const auto ink = [&] {
+        const auto inkOf = [&](QQuickItem *text) {
             const QImage page = window->grabWindow();
             const QColor paper = theme.background();
-            const QRectF area = prose->mapRectToScene(prose->boundingRect()).intersected(view->mapRectToScene(view->boundingRect()));
+            const QRectF area = text->mapRectToScene(text->boundingRect()).intersected(view->mapRectToScene(view->boundingRect()));
             const qreal scale = page.devicePixelRatio();
             int marks = 0;
             for (int y = int(area.top() * scale); y < int(area.bottom() * scale) && y < page.height(); y += 2)
@@ -4647,6 +5116,7 @@ private slots:
                         ++marks;
             return marks;
         };
+        const auto ink = [&] { return inkOf(prose); };
         QTRY_VERIFY(ink() > 1000);
 
         backend.setPosition(0.5);
@@ -4660,6 +5130,32 @@ private slots:
             QVERIFY(view->property("contentY").toDouble() != from);
             QTest::qWait(100);
             QVERIFY2(ink() > 1000, turn);
+        }
+
+        // Open at two, so is the page beside it: turned to, jumped to, and in
+        // the book opened again partway.
+        auto *facingPage = item(window->contentItem(), "facingPage");
+        QVERIFY(facingPage);
+        window->resize(1400, 600);
+        backend.setFacingPages(true);
+        QTRY_VERIFY(facingPage->isVisible());
+        const QString path = files.filePath("play.epub");
+        for (const char *turn : {"", "forward", "forward", "jump", "backward", "backward", "reopen", "forward", "backward", "backward"}) {
+            if (turn == QByteArray("jump")) {
+                backend.setPosition(0.8);
+                QMetaObject::invokeMethod(window, "restore");
+            } else if (turn == QByteArray("reopen")) {
+                backend.close();
+                QTRY_VERIFY(!backend.isOpen());
+                backend.openFile(path);
+                QTRY_VERIFY(backend.isOpen());
+                QTRY_VERIFY(facingPage->isVisible() && view->property("contentY").toDouble() > 3000);
+            } else if (*turn) {
+                QMetaObject::invokeMethod(window, turn);
+            }
+            QTest::qWait(100);
+            QVERIFY2(ink() > 1000, turn);
+            QVERIFY2(inkOf(facingPage) > 1000, turn);
         }
     }
 
