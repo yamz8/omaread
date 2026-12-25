@@ -41,6 +41,9 @@ target_compile_definitions(omaread_tests PRIVATE OMAREAD_BINARY="$<TARGET_FILE:o
 add_dependencies(omaread_tests omaread)
 add_test(NAME omaread_tests COMMAND omaread_tests)
 set_tests_properties(omaread_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+# Pages again on a screen at 125%.
+add_test(NAME omaread_tests_scaled COMMAND omaread_tests windowTrimsAndZoomsPages)
+set_tests_properties(omaread_tests_scaled PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

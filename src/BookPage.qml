@@ -57,7 +57,8 @@ Item {
             objectName: "pageImage"
             anchors.fill: parent
             source: sheet.page < 0 ? "" : "image://omaread/page/" + backend.bookId + "/" + sheet.page + sheet.tint
-            sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
+            // Qt asks for this times the window's scale: the pixels the page covers.
+            sourceSize: Qt.size(Math.round(width), Math.round(height))
             asynchronous: true
             retainWhileLoading: true
             fillMode: Image.PreserveAspectFit

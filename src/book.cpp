@@ -1642,6 +1642,9 @@ QImage Book::renderPage(int page, const QSize &requested, const QColor &backgrou
         size = QSize(1200, int(1200 / aspect));
     else
         size = QSizeF(aspect, 1).scaled(QSizeF(size), Qt::KeepAspectRatio).toSize();
+    // Only rounded otherwise: the size asked for, as a pixel off would be stretched, and blur.
+    if (std::abs(size.width() - requested.width()) <= 1 && std::abs(size.height() - requested.height()) <= 1)
+        size = requested;
     size = size.boundedTo(QSize(8000, 8000)).expandedTo(QSize(1, 1));
 
     QImage image;
@@ -1650,8 +1653,9 @@ QImage Book::renderPage(int page, const QSize &requested, const QColor &backgrou
         const auto document = openPdf(path, m_password);
         const auto pdfPage = document ? document->page(page) : nullptr;
         if (pdfPage) {
-            const double dpi = 72.0 * size.width() / pdfPage->pageSizeF().width();
-            image = pdfPage->renderToImage(dpi, dpi).convertToFormat(QImage::Format_RGB32);
+            const QSizeF points = pdfPage->pageSizeF();
+            image = pdfPage->renderToImage(72.0 * size.width() / points.width(), 72.0 * size.height() / points.height(),
+                                           0, 0, size.width(), size.height()).convertToFormat(QImage::Format_RGB32);
         }
     } else if (page < m_pages.size()) {
         image = QImage::fromData(m_pages[page]);

@@ -126,7 +126,7 @@ Popup {
             fillMode: Image.PreserveAspectFit
             asynchronous: true
             source: backend.paged && skim.visible ? "image://omaread/page/" + backend.bookId + "/" + (skim.page - 1) + win.tint : ""
-            sourceSize.height: Math.round(win.height * 0.3 * Screen.devicePixelRatio)
+            sourceSize.height: Math.round(win.height * 0.3)
         }
         // The whole book: chapters marked, the page being read, and the
         // page looked at. Books keep their reading direction.

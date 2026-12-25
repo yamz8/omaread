@@ -4261,16 +4261,26 @@ private slots:
         QTRY_VERIFY(qAbs(spread->width() / spread->height() - whole) > 0.01);
         QTest::keyClick(window, Qt::Key_C);
         QVERIFY(!backend.trimMargins());
+        QTRY_COMPARE(item(window->contentItem(), "pageImage")->property("status").toInt(), 1);
+        // It's drawn at just the pixels it covers, and on whole ones, whatever the scale.
+        {
+            const double scale = window->devicePixelRatio();
+            auto *drawn = item(window->contentItem(), "pageImage");
+            const QRectF covers = drawn->mapRectToScene(drawn->boundingRect());
+            for (const double edge : {covers.left(), covers.top(), covers.width(), covers.height()})
+                QVERIFY2(qAbs(edge * scale - qRound(edge * scale)) < 0.01, qPrintable(QString::number(edge * scale)));
+            QCOMPARE(QSizeF(drawn->implicitWidth() * scale, drawn->implicitHeight() * scale).toSize(), (covers.size() * scale).toSize());
+        }
         // The last page stays until the next is drawn: the window behind never shows.
         QTRY_COMPARE(item(window->contentItem(), "pageImage")->property("status").toInt(), 1);
         QTest::keyClick(window, Qt::Key_PageDown);
-        QCOMPARE(window->grabWindow().pixelColor(spread->mapToScene(QPointF(9, 9)).toPoint()), QColor(Qt::white));
+        QCOMPARE(window->grabWindow().pixelColor((spread->mapToScene(QPointF(9, 9)) * window->devicePixelRatio()).toPoint()), QColor(Qt::white));
         QTest::keyClick(window, Qt::Key_PageUp);
         // So does the page itself when zoomed, with a moving page turn chosen too.
         QTRY_COMPARE(item(window->contentItem(), "pageImage")->property("status").toInt(), 1);
         backend.setTransition("slide");
         window->setProperty("zoom", 1.5);
-        QCOMPARE(window->grabWindow().pixelColor(spread->mapToScene(QPointF(9, 9)).toPoint()), QColor(Qt::white));
+        QCOMPARE(window->grabWindow().pixelColor((spread->mapToScene(QPointF(9, 9)) * window->devicePixelRatio()).toPoint()), QColor(Qt::white));
         // A turn that stays on the page doesn't stop it from being drawn.
         QPointer<QQuickItem> sheet = item(window->contentItem(), "pageImage");
         QQmlExpression(qmlContext(window), window, "turn(1, () => {})").evaluate();
