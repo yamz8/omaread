@@ -24,6 +24,12 @@ A book is read in pages, as in Kindle: each holds the whole lines that fit betwe
 
 Like a printed book's running head, the footer names the part and chapter, "Part II · V", at the start of the line, and tells the time left in the chapter at the end, at your own reading pace, which it learns as you read. `P` switches it to the time left in the book, the page, or the percent read. Pages are counted as `Space` turns them, at your window's size and settings, and progress counts only the book's own text, by its words, so title pages and endnotes don't move it.
 
+## Listening
+
+`L` reads the book aloud from the page on view, or from the words chosen, in a natural voice that runs on your own computer. The sentence being read is marked on the page and the word in it as it's said, pages turn by themselves, and one chapter leads on to the next. `L` again pauses, and `Esc` stops. Turn a page, or click a sentence, and the voice goes there; `Shift+→` and `Shift+←` go on or back a sentence, and `<` and `>` make it slower or faster. The voice and its speed are in the reading settings (`S`).
+
+The voice is the one [Omarchy](https://omarchy.org) runs for its own voice mode. Without one, Omaread offers to have Omarchy set it up, a download of about 1 GB. The book's words go to that voice on this computer and nowhere else. Omaread wakes it when you listen, and puts it back to sleep a couple of minutes after you stop. A book in another language is read when Omarchy has a voice for it. The voice doesn't say when it speaks each word, so Omaread works that out from the pauses in the sound, and the mark can be a word off at times. PDFs and comics aren't read aloud.
+
 ## Finding your way
 
 `T`, or a click on the chapter's name in the footer, opens the contents over the page, set like a printed book's contents page in the book's own type, with leaders to each chapter's page and, for a chapter named only by its number, the words it begins with. It opens on the chapter being read, with the parts you aren't in folded to one line each; `Enter` goes to the chapter chosen, or opens out a folded part, and `→` and `←` open and fold them. `Ctrl+N` opens the notebook in a dialog of the same kind: your bookmarks, highlights and notes together in reading order, filtered by kind with `Tab`; `Enter` goes to the one chosen, and `Delete` removes it. In Notes, `Delete` keeps the highlighted passage. In All or Highlights, deleting a highlight removes its note too. Use `Ctrl+Z` to undo removals while the notebook is open. `G` skims the whole book a page or a chapter at a time, showing each page's first lines, and goes to a page by its number. `/` searches the book for words that begin with what you type, listing each match in the words around it; `Esc` puts the list away and keeps the matches, for `N` and `Shift+N` to go through, until `Esc` again. After any jump, through the contents, a link, a bookmark or a search, `Backspace` goes back to where you were. `Tab` steps through the links and note numbers on the page, for the keyboard.
@@ -68,6 +74,9 @@ omaread skill install               # teach coding agents to use these commands
 | `]` `[` `Home` `End` | Next, previous, first or last section |
 | `S` | Reading settings: typeface, text size, line spacing, column, one page or two, alignment |
 | `D` | One page, or two side by side |
+| `L` | Read aloud from this page, or pause; `Esc` stops |
+| `Shift+→` `Shift+←` | Listening: on or back a sentence |
+| `<` `>` | Listening: slower or faster |
 | `P` | Time left in the chapter or book, the page, or the percent read |
 | `A` | How pages turn |
 | `+` `−` `0` | Larger, smaller, or reset text and pages |
@@ -122,7 +131,7 @@ omaread skill install               # teach coding agents to use these commands
 
 ## Building
 
-You need Qt 6 (base, declarative, svg, wayland, imageformats), poppler-qt6, libarchive, and CMake, all of which Omarchy already installs. The tests also use `qpdf`.
+You need Qt 6 (base, declarative, multimedia, svg, wayland, imageformats), poppler-qt6, libarchive, and CMake, all of which Omarchy already installs. The tests also use `qpdf`.
 
 ```sh
 bin/build    # cmake into build/

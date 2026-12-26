@@ -6,6 +6,8 @@
 #include <QJSValue>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -41,6 +43,8 @@
 #include "onewindow.h"
 #include "filepicker.h"
 #include "pageprovider.h"
+#include "speaker.h"
+#include "speech.h"
 #include "stylesheet.h"
 #include "textflow.h"
 #include "theme.h"
@@ -522,6 +526,99 @@ public:
     void openDocument() override { ++asked; }
 };
 
+// Sound for these words, as a voice would say them: a hum of 100 ms for each,
+// and 300 ms of silence after a comma, with silence around it all.
+QByteArray hum(const QString &words, int rate = 24000) {
+    QByteArray pcm;
+    const auto add = [&](int ms, int loud) {
+        for (int i = 0; i < rate * ms / 1000; ++i) {
+            const qint16 sample = qint16(loud * std::sin(i * 0.1));
+            pcm.append(reinterpret_cast<const char *>(&sample), 2);
+        }
+    };
+    add(200, 0);
+    for (const QString &word : words.split(' ', Qt::SkipEmptyParts)) {
+        add(100, 9000);
+        if (word.endsWith(','))
+            add(300, 0);
+    }
+    add(200, 0);
+    return pcm;
+}
+
+// The voice's server and the command that runs it, as Omarchy has them.
+class FakeVoice : public QTcpServer {
+public:
+    QTemporaryDir dir;
+    QList<QJsonObject> asked;
+    QByteArray authorization;
+    int delay = 0;
+
+    explicit FakeVoice(const QString &unit = "active", const QString &language = "en") {
+        listen(QHostAddress::LocalHost);
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            QTcpSocket *socket = nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                QByteArray &got = m_got[socket];
+                got += socket->readAll();
+                const qsizetype head = got.indexOf("\r\n\r\n");
+                static const QRegularExpression length("content-length: (\\d+)", QRegularExpression::CaseInsensitiveOption);
+                static const QRegularExpression key("authorization: ([^\r]+)", QRegularExpression::CaseInsensitiveOption);
+                const QString headers = QString::fromUtf8(got.left(head));
+                if (head < 0 || got.size() < head + 4 + length.match(headers).captured(1).toInt())
+                    return;
+                authorization = key.match(headers).captured(1).toUtf8();
+                asked << QJsonDocument::fromJson(got.mid(head + 4)).object();
+                got.clear();
+                const QByteArray pcm = hum(asked.last().value("input").toString());
+                QTimer::singleShot(delay, socket, [socket, pcm] { socket->write("HTTP/1.1 200 OK\r\nX-Sample-Rate: 24000\r\nContent-Length: " + QByteArray::number(pcm.size())
+                              + "\r\n\r\n" + pcm); });
+            });
+        });
+        write(dir.filePath("key"), "secret\n");
+        writeStatus(unit, language);
+        writeStatus("active", language, "/status.started");
+        write(dir.filePath("models"), "#!/bin/bash\necho \"$@\" >> '" + dir.path().toUtf8() + "/calls'\n"
+              "[[ $1 == start || $1 == use ]] && cp '" + dir.path().toUtf8() + "/status.started' '" + dir.path().toUtf8() + "/status.json'\n"
+              "[[ $1 == hold ]] && cat > /dev/null\nexit 0\n");
+        QFile::setPermissions(dir.filePath("models"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+    void writeStatus(const QString &unit, const QString &language, const QString &name = "/status.json", const QString &host = "127.0.0.1") {
+        write(dir.path() + name, QJsonDocument(QJsonObject{{"models", QJsonObject{{"a-voice", QJsonObject{
+            {"kind", "voice"}, {"unit", unit}, {"voice_languages", QJsonArray{language}},
+            {"endpoint", QString("http://%1:%2/v1").arg(host).arg(serverPort())}}}}}}).toJson());
+    }
+    QString calls() const {
+        QFile file(dir.filePath("calls"));
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    }
+
+private:
+    QHash<QTcpSocket *, QByteArray> m_got;
+};
+
+// Plays nothing: the test says how much time has gone by.
+class SilentOutput : public VoiceOutput {
+public:
+    struct Queued {
+        int chunk, length;
+    };
+    QList<Queued> queued;
+    int at = 0;
+    bool paused = false;
+    void queue(int chunk, const QByteArray &pcm, int rate) override { queued << Queued{chunk, int(pcm.size() / 2 * 1000 / rate)}; }
+    void clear(bool keepCurrent) override {
+        queued = keepCurrent ? queued.mid(0, 1) : QList<Queued>{};
+        if (!keepCurrent)
+            at = 0;
+    }
+    void setPaused(bool on) override { paused = on; }
+    void close() override { clear(false); }
+    Heard heard() const override { return queued.isEmpty() ? Heard{} : Heard{queued.first().chunk, at}; }
+    // On to the start of the next piece queued.
+    void next() { queued.removeFirst(); at = 0; }
+};
+
 QQuickWindow *readerWindow(QQmlApplicationEngine &engine, Translator &translator, Theme &theme, Backend &backend) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
@@ -581,6 +678,442 @@ private slots:
     }
 
     void initTestCase(){ QQuickStyle::setStyle("Material"); }
+
+    void speechIsCutIntoSentences() {
+        const QString text = QString::fromUtf8("THE GARRET\u2029He met Mr. Smith in S. Place.\u00a0“What?” he asked. It was I. He left—quickly.1 The\u00adend");
+        const int note = int(text.indexOf("1 The"));
+        const auto pieces = Speech::split(text, {{note, note + 1}});
+        QStringList said;
+        for (const auto &piece : pieces)
+            said << piece.say;
+        QCOMPARE(said, QStringList({"THE GARRET.", "He met Mr. Smith in S. Place.", QString::fromUtf8("“What?” he asked."), "It was I.",
+                                    QString::fromUtf8("He left—quickly."), "Theend."}));
+        // Every word stands in the text where it says it does.
+        for (const auto &piece : pieces)
+            for (const auto &word : piece.words) {
+                QVERIFY(word.start >= piece.start && word.end <= piece.end);
+                QCOMPARE(text.at(word.start), piece.say.at(word.from));
+            }
+        // Longer rests after a heading and a paragraph than between sentences.
+        QVERIFY(pieces[0].rest > pieces[1].rest);
+        QVERIFY(Speech::split("  \u2029\ufffc * * *").isEmpty());
+    }
+
+    void chapterNumbersAreSaidAsNumbers() {
+        const auto said = [](const QString &text) {
+            const auto pieces = Speech::split(text);
+            return pieces.isEmpty() ? QString() : pieces.first().say;
+        };
+        QCOMPARE(said("VII"), QString("7."));
+        QCOMPARE(said("I"), QString("1."));
+        QCOMPARE(said("XLIX."), QString("49."));
+        QCOMPARE(said("CHAPTER XIV"), QString("CHAPTER 14."));
+        QCOMPARE(said("Part II"), QString("Part 2."));
+        // Not a chapter's number.
+        QCOMPARE(said("Henry VIII"), QString("Henry VIII."));
+        QCOMPARE(said("I went out."), QString("I went out."));
+        QCOMPARE(said("C"), QString("C."));
+        QCOMPARE(said("IIII"), QString("IIII."));
+        // The mark still falls on the numeral as printed.
+        const auto piece = Speech::split("Chapter VII").first();
+        QCOMPARE(piece.words.size(), 2);
+        QCOMPARE(piece.words[1].start, 8);
+        QCOMPARE(piece.words[1].end, 11);
+        QCOMPARE(piece.say.mid(piece.words[1].from), QString("7."));
+    }
+
+    void longSentencesAreSaidInParts() {
+        QString text;
+        for (int i = 0; i < 30; ++i)
+            text += QString("the thing number %1 was there, ").arg(i);
+        const auto pieces = Speech::split(text + "and it ended.");
+        QVERIFY(pieces.size() > 2);
+        QString together;
+        for (const auto &piece : pieces) {
+            QVERIFY(piece.say.size() <= 140);
+            // Marked on the page as the one sentence it is.
+            QCOMPARE(piece.start, pieces.first().start);
+            QCOMPARE(piece.end, pieces.first().end);
+            QCOMPARE(piece.say.mid(piece.words.last().from, piece.words.last().to - piece.words.last().from), piece.say.section(' ', -1));
+            together += piece.say + ' ';
+        }
+        QCOMPARE(together.trimmed(), text + "and it ended.");
+        // The first is begun with a short part, so it's heard soon.
+        const auto opening = Speech::openShort(pieces.first());
+        QCOMPARE(opening.size(), 2);
+        QCOMPARE(opening[0].say, QString("the thing number 0 was there,"));
+        // With no comma for a long while, where a reader would take a breath.
+        const auto breath = Speech::openShort(Speech::split("On an exceptionally hot evening early in July a young man came out of the garret "
+                                                            "in which he lodged in the Place and walked slowly, as though in hesitation.").first());
+        QCOMPARE(breath.size(), 2);
+        QVERIFY(breath[0].say.endsWith("the garret"));
+        QVERIFY(breath[1].say.startsWith("in which he lodged"));
+    }
+
+    void wordsAreTimedByThePausesHeard() {
+        // Two words, a pause, and four: whatever the words' length, the
+        // comma's pause is where the second part begins.
+        auto piece = Speech::split("Yes, extraordinarily, he went to town.").first();
+        const QByteArray pcm = hum(piece.say);
+        Speech::timeWords(&piece, pcm, 24000);
+        QCOMPARE(piece.words.size(), 6);
+        QVERIFY(qAbs(piece.words[0].at - 200) <= 20);
+        QVERIFY(qAbs(piece.words[1].at - 600) <= 20);
+        QVERIFY(qAbs(piece.words[2].at - 1000) <= 20);
+        QVERIFY(qAbs(piece.words[5].until - 1400) <= 20);
+        for (int i = 0; i + 1 < 6; ++i)
+            QVERIFY(piece.words[i].at < piece.words[i].until && piece.words[i].until <= piece.words[i + 1].at);
+        // Silence around the sound goes, but for a little.
+        QVERIFY(Speech::trim(pcm, 24000).size() < pcm.size() - 24000 * 2 / 5);
+        // Nothing but silence has no words to time, and isn't a crash.
+        Speech::timeWords(&piece, QByteArray(4800, 0), 24000);
+        Speech::timeWords(&piece, {}, 24000);
+    }
+
+    void speakerWakesAndHoldsTheVoice() {
+        FakeVoice voice("inactive");
+        SilentOutput output;
+        {
+            Speaker speaker;
+            speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+            speaker.setOutput(&output);
+            speaker.read("One two. Three four.", {}, 0);
+            QCOMPARE(speaker.stateName(), QString("waking"));
+            QTRY_COMPARE(speaker.stateName(), QString("playing"));
+            QTRY_COMPARE(output.queued.size(), 2);
+            QCOMPARE(voice.authorization, QByteArray("Bearer secret"));
+            QCOMPARE(voice.asked[0].value("input").toString(), QString("One two."));
+            QCOMPARE(voice.asked[0].value("voice").toString(), QString("af_heart"));
+            QTRY_VERIFY(voice.calls().contains("hold a-voice"));
+            QCOMPARE(speaker.wordStart(), 0);
+            output.next();
+            QTRY_COMPARE(speaker.sentenceStart(), 9);
+            // Back is at once: the sound is kept.
+            const auto asked = voice.asked.size();
+            speaker.previousSentence();
+            QCOMPARE(speaker.sentenceStart(), 0);
+            QCOMPARE(output.queued.size(), 2);
+            QCOMPARE(voice.asked.size(), asked);
+            speaker.pause();
+            QVERIFY(output.paused);
+            speaker.resume();
+            QCOMPARE(speaker.stateName(), QString("playing"));
+            // Another speed is asked for from the next sentence on.
+            QTRY_VERIFY(!speaker.waiting());
+            speaker.setSpeed(1.25);
+            QTRY_COMPARE(output.queued.size(), 2);
+            QCOMPARE(voice.asked.last().value("speed").toDouble(), 1.25);
+            QCOMPARE(voice.asked.last().value("input").toString(), QString("Three four."));
+        }
+        // It woke the voice, so it puts it back to sleep.
+        QTRY_VERIFY(voice.calls().contains("stop --unless-used a-voice"));
+    }
+
+    void speakerKeepsAShortOpeningForWhatFollows() {
+        FakeVoice voice;
+        SilentOutput output;
+        Speaker speaker;
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        const QString text = QString::fromUtf8("I\u2029One two three four five.");
+        // Never the heading alone: it comes with the sentence after it.
+        QList<qsizetype> sizes;
+        speaker.read(text, {}, 0);
+        for (int i = 0; i < 200 && output.queued.size() < 2; ++i) {
+            sizes << output.queued.size();
+            QTest::qWait(5);
+        }
+        QCOMPARE(output.queued.size(), 2);
+        QVERIFY(!sizes.contains(1));
+        QCOMPARE(voice.asked.size(), 2);
+        // A book's last word has nothing to wait for.
+        speaker.read("End.", {}, 0);
+        QTRY_COMPARE(output.queued.size(), 1);
+        // Stopped while one is kept, it isn't said by the next reading.
+        speaker.read(QString::fromUtf8("Two\u2029Six seven eight nine ten."), {}, 0);
+        QTRY_COMPARE(voice.asked.last().value("input").toString(), QString("Two."));
+        speaker.stop();
+        speaker.read("Eleven twelve thirteen fourteen.", {}, 0);
+        QTRY_COMPARE(output.queued.size(), 1);
+        QTest::qWait(50);
+        QCOMPARE(output.queued.size(), 1);
+    }
+
+    void speakerAsksForShortPartsUntilItIsAhead() {
+        FakeVoice voice;
+        SilentOutput output;
+        Speaker speaker;
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        const QString text = "This was not because he was cowardly and abject, quite the contrary; but for some time past he had been "
+                             "in an overstrained irritable condition, verging on hypochondria.";
+        speaker.read(text, {}, 0);
+        QTRY_COMPARE(output.queued.size(), 4);
+        QStringList asked;
+        for (const QJsonObject &one : std::as_const(voice.asked))
+            asked << one.value("input").toString();
+        QCOMPARE(asked, QStringList({"This was not because he was cowardly and abject,", "quite the contrary;",
+                                     "but for some time past he had been in an overstrained irritable condition,", "verging on hypochondria."}));
+        // On the page it stays the one sentence.
+        for (int i = 0; i < 4; ++i) {
+            QTRY_COMPARE(speaker.sentenceEnd(), int(text.size()));
+            QCOMPARE(speaker.sentenceStart(), 0);
+            if (i < 3)
+                output.next();
+        }
+    }
+
+    void speakerKeepsASoundStillWantedWhenMoved() {
+        FakeVoice voice;
+        voice.delay = 150;
+        SilentOutput output;
+        Speaker speaker;
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        speaker.read("One two three four. Five six seven eight. Nine ten eleven twelve.", {}, 0);
+        QTRY_COMPARE(output.queued.size(), 2);
+        QTRY_COMPARE(voice.asked.size(), 3);
+        // On to the second while the third is being made: it's asked for once.
+        speaker.nextSentence();
+        QCOMPARE(output.queued.size(), 1);
+        QTRY_COMPARE(output.queued.size(), 2);
+        QTest::qWait(200);
+        QCOMPARE(output.queued.size(), 2);
+        QCOMPARE(voice.asked.size(), 3);
+        // Another voice is another sound.
+        speaker.setVoice("bf_emma");
+        QTRY_COMPARE(output.queued.size(), 2);
+        QCOMPARE(voice.asked[3].value("voice").toString(), QString("bf_emma"));
+    }
+
+    void speakerSendsNothingToAnotherComputer() {
+        FakeVoice voice;
+        voice.writeStatus("active", "en", "/status.json", "192.168.1.5");
+        SilentOutput output;
+        Speaker speaker;
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        QSignalSpy missing(&speaker, &Speaker::voiceMissing);
+        speaker.read("One two.", {}, 0);
+        QCOMPARE(missing.size(), 1);
+        QVERIFY(!speaker.active());
+        // Nor is a book in a language no voice speaks read in another's.
+        voice.writeStatus("active", "en");
+        speaker.setLanguage("fr");
+        speaker.read("Un deux.", {}, 0);
+        QCOMPARE(missing.size(), 2);
+        // Set up, one is there.
+        voice.writeStatus("active", "fr", "/status.started");
+        QSignalSpy ready(&speaker, &Speaker::voiceReady);
+        speaker.setUp();
+        QTRY_COMPARE(ready.size(), 1);
+        QVERIFY(voice.calls().contains("use best voice --language fr"));
+    }
+
+    void windowFollowsTheVoice() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        FakeVoice voice;
+        SilentOutput output;
+        Backend backend(dir.path() + "/state", &picker);
+        Speaker &speaker = *backend.speaker();
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.setTransition("none");
+        QByteArray book = "# One\n\n";
+        for (int i = 0; i < 120; ++i)
+            book += "Sentence number " + QByteArray::number(i) + " of the first chapter is here. ";
+        book += "\n\n# Two\n\nThe second chapter is short.\n";
+        backend.openFile(writeText(files.filePath("listen.md"), book));
+        QTRY_VERIFY(backend.isOpen() && !item(window->contentItem(), "opening")->property("running").toBool());
+        auto *view = item(window->contentItem(), "view");
+        auto *mark = item(window->contentItem(), "wordMark");
+        const auto tops = [&] {
+            const QVariant tops = window->property("pageTops");
+            return (tops.canConvert<QJSValue>() ? tops.value<QJSValue>().toVariant() : tops).toList();
+        };
+        QTRY_VERIFY(tops().size() > 2);
+
+        QTest::keyClick(window, Qt::Key_L);
+        QTRY_COMPARE(speaker.stateName(), QString("playing"));
+        QTRY_VERIFY(output.queued.size() > 2);
+        QTRY_VERIFY(mark->isVisible() && mark->width() > 6);
+        // The page turns by itself when the voice comes to the next.
+        for (int i = 0; i < 100 && view->property("contentY").toDouble() < 1; ++i) {
+            QTRY_VERIFY(output.queued.size() > 1);
+            output.next();
+            QTest::qWait(25);
+        }
+        QTRY_COMPARE(view->property("contentY").toDouble(), tops()[1].toDouble());
+        QVERIFY(speaker.sentenceStart() > 200);
+        // A page turned by hand takes the voice along.
+        const int before = speaker.wordStart();
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(view->property("contentY").toDouble(), tops()[2].toDouble());
+        QTRY_VERIFY(speaker.wordStart() > before + 100);
+        const int third = speaker.wordStart();
+        // Larger text puts the words on other pages, and the page goes with them.
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(speaker.stateName(), QString("paused"));
+        QTest::keyClick(window, '+');
+        QTest::keyClick(window, '+');
+        QTest::qWait(200);
+        QCOMPARE(speaker.wordStart(), third);
+        QTRY_VERIFY(mark->mapToItem(view, QPointF(0, 0)).y() >= 0 && mark->mapToItem(view, QPointF(0, 0)).y() < view->height());
+        // The chapter's end leads on to the next, still listening.
+        QTest::keyClick(window, Qt::Key_L);
+        speaker.moveTo(100000);
+        QTRY_VERIFY(!output.queued.isEmpty());
+        output.at = output.queued.first().length;
+        QTRY_COMPARE(backend.section(), 1);
+        QTRY_VERIFY(!voice.asked.isEmpty() && voice.asked.last().value("input").toString() == "The second chapter is short.");
+        QTRY_VERIFY(output.queued.size() == 2);
+        // And the book's end stops it.
+        output.next();
+        output.at = output.queued.first().length;
+        QTRY_VERIFY(!speaker.active());
+        QCOMPARE(backend.section(), 1);
+        // Escape stops listening before it leaves the book.
+        QTest::keyClick(window, Qt::Key_L);
+        QTRY_VERIFY(speaker.active());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!speaker.active());
+        QVERIFY(backend.isOpen());
+        // With no voice here, it asks before anything is downloaded.
+        write(voice.dir.filePath("status.json"), "{}");
+        speaker.setLanguage("fr");
+        QTest::keyClick(window, Qt::Key_L);
+        auto *dialog = window->findChild<QObject *>("voiceDialog");
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(!voice.calls().contains("use best"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowFollowsTheVoiceAcrossTwoPages() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        FakeVoice voice;
+        SilentOutput output;
+        Backend backend(dir.path() + "/state", &picker);
+        Speaker &speaker = *backend.speaker();
+        speaker.setPlaces(voice.dir.path(), voice.dir.path(), voice.dir.filePath("models"));
+        speaker.setOutput(&output);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        window->resize(1400, 600);
+        QTRY_VERIFY(window->property("settled").toBool() && window->width() == 1400);
+        backend.setTransition("none");
+        backend.setFacingPages(true);
+        QByteArray book = "# One\n\n";
+        for (int i = 0; i < 300; ++i)
+            book += "Sentence number " + QByteArray::number(i) + " of the chapter is here. ";
+        backend.openFile(writeText(files.filePath("listen.md"), book));
+        QTRY_VERIFY(backend.isOpen() && !item(window->contentItem(), "opening")->property("running").toBool());
+        auto *view = item(window->contentItem(), "view");
+        auto *prose = item(window->contentItem(), "prose");
+        auto *facingPage = item(window->contentItem(), "facingPage");
+        auto *facing = item(window->contentItem(), "facing");
+        auto *mark = item(item(window->contentItem(), "facingMarks"), "wordMark");
+        const auto tops = [&] { return window->property("pageTops").toList(); };
+        const auto at = [&] { return view->property("contentY").toDouble(); };
+        const auto placeOf = [&](int character) {
+            QRectF r;
+            QMetaObject::invokeMethod(prose, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, character));
+            return r;
+        };
+        // The page the word being said is on.
+        const auto page = [&] {
+            int on = 0;
+            while (on + 1 < tops().size() && placeOf(speaker.wordStart()).y() >= tops()[on + 1].toDouble() - 1)
+                ++on;
+            return on;
+        };
+        QTRY_VERIFY(facingPage->isVisible() && tops().size() > 5);
+
+        // Read on to the second page, both stay, and the word is marked there.
+        QTest::keyClick(window, Qt::Key_L);
+        QTRY_COMPARE(speaker.stateName(), QString("playing"));
+        const auto readTo = [&](int to) {
+            for (int i = 0; i < 200 && page() < to; ++i) {
+                if (!QTest::qWaitFor([&] { return output.queued.size() > 1; }))
+                    return false;
+                output.next();
+                QTest::qWait(25);
+            }
+            return page() == to;
+        };
+        QVERIFY(readTo(1));
+        QTest::qWait(100);
+        QCOMPARE(at(), 0.0);
+        QTRY_VERIFY(mark->isVisible() && mark->width() > 6);
+        const QRectF marked = mark->mapRectToItem(view, QRectF(0, 0, mark->width(), mark->height()));
+        const QRectF word = facing->mapRectToItem(view, placeOf(speaker.wordStart()));
+        QVERIFY2(std::abs(marked.x() + 3 - word.x()) < 1 && std::abs(marked.y() - word.y()) < 1,
+                 qPrintable(QString("%1,%2 for %3,%4").arg(marked.x()).arg(marked.y()).arg(word.x()).arg(word.y())));
+        // Past its end, both turn.
+        QVERIFY(readTo(2));
+        QTRY_COMPARE(at(), tops()[2].toDouble());
+
+        // A click on the second page takes the voice there, and nothing turns.
+        const QPointF spot = facing->mapToScene(QPointF(200, tops()[3].toDouble() + 90));
+        QTest::mouseClick(window, Qt::LeftButton, {}, spot.toPoint());
+        QTRY_COMPARE(page(), 3);
+        QTRY_COMPARE(speaker.stateName(), QString("playing"));
+        QTest::qWait(100);
+        QCOMPARE(at(), tops()[2].toDouble());
+        // Two pages turned by hand take the voice to the first of the next two.
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(at(), tops()[4].toDouble());
+        QTRY_COMPARE(page(), 4);
+
+        // One page again: the one with the word being said, wherever it was,
+        // and two again, with it on either. The same where one page is as
+        // wide as each of two, and where it's wider and the pages split anew.
+        QVERIFY(readTo(5));
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(speaker.stateName(), QString("paused"));
+        const int said = speaker.wordStart();
+        for (const int width : {1400, 1000}) {
+            window->resize(width, 600);
+            QTRY_COMPARE(view->width(), double(width));
+            QTRY_COMPARE(at(), tops()[page() - page() % 2].toDouble());
+            const double column = prose->width();
+            QTest::keyClick(window, Qt::Key_D);
+            QTRY_VERIFY(!facingPage->isVisible());
+            QCOMPARE(prose->width() > column + 1, width == 1000);
+            QTRY_COMPARE(at(), tops()[page()].toDouble());
+            QTest::qWait(100);
+            QCOMPARE(speaker.wordStart(), said);
+            QTest::keyClick(window, Qt::Key_D);
+            QTRY_VERIFY(facingPage->isVisible());
+            QTRY_COMPARE(at(), tops()[page() - page() % 2].toDouble());
+            QTest::qWait(100);
+            QCOMPARE(speaker.wordStart(), said);
+        }
+        speaker.stop();
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
 
     void epubReadsEveryNamedEntity() {
         // HTML's names for letters aren't XML's, and older books are full of them.
@@ -2876,6 +3409,17 @@ private slots:
             QTest::keyClick(window, Qt::Key_Left);
             QCOMPARE(backend.typeface(), QString("sans"));
         }
+        // All of it shows in the smallest window, its rows closed up to fit.
+        QObject *shown = window->findChild<QObject *>("settings");
+        const QSize size = window->size();
+        const int roomy = shown->property("rowHeight").toInt();
+        window->resize(window->minimumSize());
+        QTRY_COMPARE(window->height(), window->minimumHeight());
+        QTRY_VERIFY(shown->property("rowHeight").toInt() < roomy);
+        QTRY_VERIFY2(shown->property("y").toDouble() >= 0, qPrintable(QString::number(shown->property("y").toDouble())));
+        QVERIFY(shown->property("rowHeight").toInt() >= 28);
+        window->resize(size);
+        QTRY_COMPARE(shown->property("rowHeight").toInt(), roomy);
         // Line spacing, the column, and justified lines, each two rows on.
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Down);

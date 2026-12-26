@@ -102,7 +102,7 @@ ApplicationWindow {
                                  // or a key pressed right after S turns the page behind it.
                                  || settings.visible || (note.visible && !note.peek) || selectionBar.visible || noteEditor.visible
                                  || lookup.visible || contents.visible || notebook.visible || sortMenu.visible
-                                 || opening.running
+                                 || opening.running || voiceDialog.visible
                                  || findField.activeFocus || shelfSearch.activeFocus
     readonly property bool reading: backend.open && !busy && settled
     // A page of whole lines leaves less than a line over at its foot, and
@@ -268,7 +268,8 @@ ApplicationWindow {
         if (screenStarted > 0 && active) {
             const seconds = (Date.now() - screenStarted) / 1000
             backend.noteTimeRead(seconds)
-            if (!backend.paged && view.contentHeight > 0)
+            // Followed by ear, a page says nothing of the reader's own pace.
+            if (!backend.paged && view.contentHeight > 0 && !speaker.active)
                 backend.noteReading(seconds, Math.min(1, (facingPage.shown ? 2 : 1) * view.height / view.contentHeight))
         }
         screenStarted = Date.now()
@@ -912,6 +913,122 @@ ApplicationWindow {
         })
     }
 
+    // Listening: the voice reads on from the page on view, and the two keep
+    // together. The page turns when the voice comes to the next, and a page
+    // turned by hand, or a jump, takes the voice along.
+    readonly property var speaker: backend.speaker
+    // The page is being turned by the voice, not by the reader.
+    property bool voiceTurning: false
+    // The voice waits for another chapter's text to be laid out.
+    property bool voiceWaits: false
+    // The pages as they were split, and how many were shown, when the voice's
+    // place was last looked for.
+    property string voicePages: ""
+    function pagesNow() { return JSON.stringify([pagesShown, pageTops]) }
+    property double voicePageStarted: 0
+
+    function pageStart() { return prose.positionAt(0, view.contentY - prose.y + lineCover.top + 2) }
+    function toggleListening() {
+        if (backend.paged) {
+            say(qsTr("Only a book’s text can be read aloud"))
+            return
+        }
+        if (speaker.state === "playing" || speaker.state === "waking") {
+            speaker.state === "waking" ? speaker.stop() : speaker.pause()
+        } else if (speaker.state === "paused") {
+            speaker.resume()
+        } else {
+            // From the words chosen, if any.
+            const from = prose.selectionEnd > prose.selectionStart && !finding ? prose.selectionStart : pageStart()
+            selectionBar.close()
+            prose.deselect()
+            listenFrom(from)
+        }
+    }
+    function listenFrom(place) {
+        voicePages = pagesNow()
+        voicePageStarted = Date.now()
+        backend.listen(prose.textDocument, place)
+    }
+    function speedName(speed) { return qsTr("%1×").arg(Number(speed).toLocaleString(Qt.locale(), "f", speed === 1.25 ? 2 : 1)) }
+    function stepSpeed(by, around) {
+        const speeds = speaker.speeds, at = speeds.indexOf(backend.voiceSpeed) + by
+        backend.voiceSpeed = speeds[around ? (at + speeds.length) % speeds.length : Math.max(0, Math.min(speeds.length - 1, at))]
+    }
+    // The page the word being said is on, or the first of the two the book is
+    // open at with it; -1 when nothing is said.
+    function voicePage() {
+        return speaker.active && speaker.wordStart >= 0 && !backend.paged
+            ? openingAt(prose.positionToRectangle(speaker.wordStart).y) : -1
+    }
+    // Turns to the page the voice is on.
+    function followVoice(atOnce) {
+        const to = voicePage(), at = openingAt(view.contentY)
+        if (to < 0 || to === at || finding || voiceWaits || voiceTurning)
+            return
+        const go = () => {
+            view.contentY = pageTops[Math.min(to, pageTops.length - 1)]
+            voiceTurning = false
+        }
+        voiceTurning = true
+        if (atOnce) {
+            go()
+            return
+        }
+        const now = Date.now()
+        backend.noteTimeRead((now - voicePageStarted) / 1000)
+        voicePageStarted = now
+        if (screenStarted > 0)
+            screenStarted = now
+        turn(to > at ? 1 : -1, go)
+    }
+    // Brings the voice to the page on view.
+    function bringVoice() {
+        if (finding || voiceWaits || voiceTurning)
+            return
+        if (voicePages !== pagesNow()) {
+            settleVoice()
+            return
+        }
+        const on = voicePage()
+        if (on >= 0 && on !== openingAt(view.contentY))
+            speaker.moveTo(pageStart(), true)
+    }
+    // The text has been laid out, or the view moved to a place in it.
+    function settleVoice() {
+        if (!speaker.active)
+            return
+        ++voiceMarks.layout
+        ++facingMarks.layout
+        if (voiceWaits) {
+            voiceWaits = false
+            listenFrom(pageStart())
+        } else if (voicePages !== pagesNow()) {
+            // The same words on other pages, as with larger text, or on one
+            // page of two: the page follows.
+            voicePages = pagesNow()
+            followVoice(true)
+        } else {
+            bringVoice()
+        }
+    }
+    onFindingChanged: if (!finding && speaker.active) Qt.callLater(backend.query !== "" ? bringVoice : followVoice)
+    Connections {
+        target: backend.speaker
+        function onWordChanged() { win.followVoice(false) }
+        function onFinished() {
+            if (backend.section + 1 < backend.sectionCount && !backend.inLastReadingSection) {
+                win.jump(backend.section + 1, 0)
+            } else {
+                backend.position = 1
+                backend.speaker.stop()
+            }
+        }
+        function onVoiceMissing() { voiceDialog.open() }
+        function onVoiceReady() { if (backend.open && !backend.paged && !win.busy) win.toggleListening(); else win.say(qsTr("The voice is ready: L to listen")) }
+        function onFailed(reason) { win.say(reason !== "" ? reason : qsTr("The voice couldn’t be started")) }
+    }
+
     // Page turns: a picture of the page being left is taken, the page
     // changes underneath it, and the two move as the chosen transition says.
     // turnKind is set only while a turn plays; turnProgress runs from 0 to 1.
@@ -1040,6 +1157,7 @@ ApplicationWindow {
                                                   : Math.max(0, (view.contentWidth - view.width) / 2)
         restoring = false
         tellCharacter()
+        settleVoice()
     }
     // Where the words on view end, in the text.
     function shownFoot() {
@@ -1431,6 +1549,8 @@ ApplicationWindow {
             letLinkGo()
         else if (panelView)
             setPanelView(false)
+        else if (speaker.active && !finding)
+            speaker.stop()
         else if (backend.error !== "")
             backend.dismissError()
         else if (finding)
@@ -1499,7 +1619,7 @@ ApplicationWindow {
                 notebook.close()
             }
         }
-        function onSectionChanged() { win.restoring = true; win.clearSelections(); Qt.callLater(win.restore) }
+        function onSectionChanged() { win.voiceWaits = win.speaker.active; win.restoring = true; win.clearSelections(); Qt.callLater(win.restore) }
         // New text, for a new section or a new text size: its layout moves the
         // view, which mustn't move the reader's place.
         // The end of the book: said once, as the library marks it finished.
@@ -1610,6 +1730,11 @@ ApplicationWindow {
         enabled: backend.open && !backend.paged && (!win.busy || settings.visible)
         onActivated: settings.visible ? settings.close() : settings.open()
     }
+    Shortcut { sequence: "L"; enabled: win.reading; onActivated: win.toggleListening() }
+    Shortcut { sequence: "Shift+Right"; enabled: win.reading && win.speaker.active; onActivated: win.rightToLeft ? win.speaker.previousSentence() : win.speaker.nextSentence() }
+    Shortcut { sequence: "Shift+Left"; enabled: win.reading && win.speaker.active; onActivated: win.rightToLeft ? win.speaker.nextSentence() : win.speaker.previousSentence() }
+    Shortcut { sequences: [">", "Shift+."]; enabled: win.reading && win.speaker.active; onActivated: win.stepSpeed(1) }
+    Shortcut { sequences: ["<", "Shift+,"]; enabled: win.reading && win.speaker.active; onActivated: win.stepSpeed(-1) }
     Shortcut { sequence: "P"; enabled: win.reading; onActivated: win.nextProgress() }
     Shortcut { sequence: "A"; enabled: win.reading; onActivated: win.nextTransition() }
 
@@ -2678,6 +2803,8 @@ ApplicationWindow {
                                     const last = backend.inLastReadingSection && contentY >= win.pageTops[win.openingAt(win.lastPageTop)] - 1
                                     backend.position = last ? 1 : contentY / (contentHeight - height)
                                     win.tellCharacter()
+                                    if (win.speaker.active && !win.voiceTurning)
+                                        Qt.callLater(win.bringVoice)
                                 }
                             }
                             onContentHeightChanged: Qt.callLater(win.restore)
@@ -2743,6 +2870,12 @@ ApplicationWindow {
                                 }
                             }
 
+                            VoiceMarks {
+                                id: voiceMarks
+                                objectName: "voiceMarks"
+                                prose: prose
+                            }
+
                             // A flowing book's chapter, on the page being read.
                             ChapterText {
                                 id: prose
@@ -2761,6 +2894,8 @@ ApplicationWindow {
                                 // the old last page, so its own height splits the pages again.
                                 onHeightChanged: Qt.callLater(win.restore)
                             }
+
+                            WordLine { marks: voiceMarks }
                         }
 
                         // The lines the view's edges cut through, hidden. The
@@ -2778,6 +2913,38 @@ ApplicationWindow {
                             height: lineCover.bottom
                             visible: height > 0
                             color: theme.background
+                        }
+
+                        // Under a word being said that a highlight's color covers.
+                        component WordLine: Rectangle {
+                            required property VoiceMarks marks
+                            objectName: "wordLine"
+                            visible: marks.covered
+                            x: marks.x + marks.word.x + 3
+                            y: marks.y + marks.word.y + marks.word.height - 3
+                            width: marks.word.width - 6
+                            height: 3
+                            color: theme.light ? theme.foreground : theme.background
+                        }
+
+                        // What the voice is saying on the page beside it, under its
+                        // text, with room for the marks to reach past the words.
+                        Item {
+                            readonly property int room: 8
+                            visible: facingPage.shown
+                            x: facingPage.x - room
+                            y: facingPage.y
+                            width: facingPage.width + 2 * room
+                            height: facingPage.height
+                            clip: true
+                            VoiceMarks {
+                                id: facingMarks
+                                objectName: "facingMarks"
+                                // Both pages are set alike, so either's text will do.
+                                prose: prose
+                                x: parent.room
+                                y: -facingPage.from
+                            }
                         }
 
                         // The page beside it, of a book open at two: the same chapter
@@ -2807,6 +2974,10 @@ ApplicationWindow {
                                     win.proseFrames = 2
                                     win.matchSelection(prose)
                                 }
+                            }
+                            WordLine {
+                                marks: facingMarks
+                                x: marks.word.x + 3
                             }
                         }
 
@@ -3298,6 +3469,16 @@ ApplicationWindow {
                     anchors.rightMargin: edge
                     height: Math.round(win.uiSize * 2.3)
 
+                    HoverHandler { id: footerHover }
+                    ListeningBar {
+                        id: listeningBar
+                        anchors.centerIn: parent
+                        height: parent.height
+                        offered: footerHover.hovered && !backend.paged
+                    }
+                    // What each side of the line has, with the voice's controls in the middle.
+                    readonly property real side: listeningBar.visible ? (width - listeningBar.implicitWidth) / 2 - 20 : width
+
                     // As a printed book's running head: the chapter at the start
                     // of the line, where the reader is in it at the end, and
                     // nothing between. The title is the window's own.
@@ -3306,7 +3487,7 @@ ApplicationWindow {
                         objectName: "chapter"
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, Math.max(0, parent.width - whereLabel.implicitWidth - 32))
+                        width: Math.min(implicitWidth, Math.max(0, parent.width - whereLabel.implicitWidth - 32), Math.max(0, statusBar.side))
                         // Explicit, so mirroring moves it to the right in a
                         // right-to-left language.
                         horizontalAlignment: Text.AlignLeft
@@ -3332,7 +3513,7 @@ ApplicationWindow {
                         objectName: "where"
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, parent.width * 0.6)
+                        width: Math.min(implicitWidth, parent.width * 0.6, Math.max(0, statusBar.side))
                         horizontalAlignment: Text.AlignRight
                         // A word that something happened takes its place for a
                         // moment, in the accent, as Omarchy's apps say it: in
@@ -3592,6 +3773,15 @@ ApplicationWindow {
                     win.say(qsTr("Highlighted"))
                 }
             }
+            Shortcut {
+                sequence: "L"
+                enabled: selectionBar.opened && selectionBar.page < 0
+                onActivated: {
+                    const from = selectionBar.start
+                    selectionBar.close()
+                    win.listenFrom(from)
+                }
+            }
             Repeater {
                 model: backend.canSave ? ["yellow", "green", "blue", "pink"] : []
                 delegate: SelectionAction {
@@ -3657,6 +3847,16 @@ ApplicationWindow {
                 }
             }
             SelectionAction {
+                objectName: "listenButton"
+                visible: selectionBar.page < 0
+                text: qsTr("Listen")
+                onClicked: {
+                    const from = selectionBar.start
+                    selectionBar.close()
+                    win.listenFrom(from)
+                }
+            }
+            SelectionAction {
                 text: qsTr("Look up")
                 onClicked: win.lookUpSelection()
             }
@@ -3675,6 +3875,8 @@ ApplicationWindow {
     NoteEditor { id: noteEditor }
 
     LookUp { id: lookup }
+
+    VoiceDialog { id: voiceDialog }
 
     ReadingSettings { id: settings }
 

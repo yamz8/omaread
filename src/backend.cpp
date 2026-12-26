@@ -22,6 +22,7 @@
 #include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QAbstractTextDocumentLayout>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -151,6 +152,12 @@ bool Backend::readState() {
     m_facingPages = state.value("facingPages").toBool();
     if (const QString transition = state.value("transition").toString(); transitions().contains(transition))
         m_transition = transition;
+    if (const QString value = state.value("voice").toString(); Speaker::voiceIds().contains(value))
+        m_voice = value;
+    if (const double value = state.value("voiceSpeed").toDouble(); Speaker::isSpeed(value))
+        m_voiceSpeed = value;
+    m_speaker.setVoice(m_voice);
+    m_speaker.setSpeed(m_voiceSpeed);
     if (const QString value = state.value("typeface").toString(); isTypeface(value))
         m_typeface = value;
     if (const QString value = state.value("lineSpacing").toString(); lineSpacings().contains(value))
@@ -264,7 +271,7 @@ void Backend::save() {
                                   }()}});
     const QJsonObject state{
         {"textScale", m_textScale}, {"tintPages", m_tintPages}, {"spread", m_spread}, {"facingPages", m_facingPages},
-        {"transition", m_transition},
+        {"transition", m_transition}, {"voice", m_voice}, {"voiceSpeed", m_voiceSpeed},
         {"typeface", m_typeface},   {"lineSpacing", m_lineSpacing}, {"columnWidth", m_columnWidth},
         {"justify", m_justify}, {"wordsPerMinute", m_wordsPerMinute},
         {"progressShows", m_progressShows}, {"folders", QJsonArray::fromStringList(m_folders)},
@@ -767,6 +774,64 @@ void Backend::setTransition(const QString &transition) {
     scheduleSave();
 }
 
+void Backend::setVoice(const QString &voice) {
+    if (voice == m_voice || !Speaker::voiceIds().contains(voice))
+        return;
+    m_voice = voice;
+    m_speaker.setVoice(voice);
+    emit settingsChanged();
+    scheduleSave();
+}
+
+void Backend::setVoiceSpeed(double speed) {
+    if (qFuzzyCompare(speed, m_voiceSpeed) || !Speaker::isSpeed(speed))
+        return;
+    m_voiceSpeed = speed;
+    m_speaker.setSpeed(speed);
+    emit settingsChanged();
+    scheduleSave();
+}
+
+void Backend::listen(QQuickTextDocument *document, int from) {
+    QTextDocument *text = document ? document->textDocument() : nullptr;
+    if (!text || !m_book || m_book->paged())
+        return;
+    QList<Speech::Skip> skips;
+    const QVariantList links = linksIn(document);
+    for (const QVariant &entry : links) {
+        const QVariantMap link = entry.toMap();
+        if (!note(link.value("href").toString()).isEmpty())
+            skips << Speech::Skip{link.value("start").toInt(), link.value("end").toInt()};
+    }
+    m_speaker.setLanguage(m_book->language);
+    m_speaker.read(text->toRawText(), skips, from);
+}
+
+QVariantList Backend::lineRects(QQuickTextDocument *document, int start, int end) const {
+    QVariantList rects;
+    QTextDocument *text = document ? document->textDocument() : nullptr;
+    if (!text || start < 0 || end <= start)
+        return rects;
+    for (QTextBlock block = text->findBlock(start); block.isValid() && block.position() < end; block = block.next()) {
+        const QTextLayout *layout = block.layout();
+        if (!layout)
+            continue;
+        const QPointF origin = text->documentLayout()->blockBoundingRect(block).topLeft();
+        for (int i = 0; i < layout->lineCount(); ++i) {
+            const QTextLine line = layout->lineAt(i);
+            const int first = block.position() + line.textStart(), last = first + line.textLength();
+            const int from = std::max(start, first), to = std::min(end, last);
+            if (from >= to)
+                continue;
+            const qreal a = line.cursorToX(from - block.position()), b = line.cursorToX(to - block.position());
+            // By the letters, without the spacing set below the line.
+            rects << QRectF(origin.x() + std::min(a, b), origin.y() + line.y(), std::abs(b - a),
+                            line.ascent() + line.descent());
+        }
+    }
+    return rects;
+}
+
 void Backend::setChoice(QString *setting, const QString &value, const QStringList &choices) {
     if (value == *setting || !choices.contains(value))
         return;
@@ -1033,6 +1098,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     if (m_saveTimer.isActive())
         save();
 
+    m_speaker.stop();
     m_book = result.book;
     m_panelView = false;
     m_openings.clear();
@@ -1652,6 +1718,7 @@ void Backend::close() {
         return;
     save();
     clearSearch();
+    m_speaker.stop();
     m_book.reset();
     m_panelView = false;
     m_open->set(nullptr);

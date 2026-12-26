@@ -42,6 +42,9 @@ Popup {
     }
 
     property int row: 0
+    // In a window too short for them all, the rows close up.
+    readonly property int rowHeight: Math.min(Math.round(win.uiSize * 2.7),
+        Math.floor((win.height - 16 - 2 * padding - keysHint.implicitHeight - keysHint.Layout.topMargin) / rows.length) - settingsColumn.spacing)
     readonly property var rows: [
         { key: "typeface", label: qsTr("Typeface"),
           options: [{ value: "serif", label: qsTr("Serif") }, { value: "sans", label: qsTr("Sans") },
@@ -61,7 +64,15 @@ Popup {
           options: [{ value: false, label: qsTr("One") }, { value: true, label: qsTr("Two") }] },
         { key: "transition", label: qsTr("Page turn"),
           options: backend.transitions.map(kind => ({ value: kind, label: win.transitionName(kind) })) }
-    ]
+    ].concat(english ? [
+        { key: "voice", label: qsTr("Voice"),
+          options: backend.speaker.voices.map(voice => ({ value: voice.id, label: voice.name })) }
+    ] : [], [
+        { key: "voiceSpeed", label: qsTr("Voice speed"),
+          options: backend.speaker.speeds.map(speed => ({ value: speed, label: win.speedName(speed) })) }
+    ])
+    // The voices named are English ones; a book in another language is read by its own.
+    readonly property bool english: backend.language === "" || /^en\b/i.test(backend.language)
     // Any font installed can set the book: the typeface is then its name.
     readonly property bool otherFont: backend.typeface !== "serif" && backend.typeface !== "sans"
     property bool picking: false
@@ -172,7 +183,7 @@ Popup {
                     required property int index
                     required property var modelData
                     Layout.fillWidth: true
-                    implicitHeight: Math.round(win.uiSize * 2.7)
+                    implicitHeight: settings.rowHeight
                     radius: Math.min(4, theme.radius)
                     color: settings.row === index ? Qt.rgba(theme.colors.selection.r, theme.colors.selection.g,
                                                               theme.colors.selection.b, 0.5) : "transparent"
@@ -213,7 +224,7 @@ Popup {
                                 Accessible.checked: chosen
                                 Accessible.onPressAction: if (!readout) settings.choose(settingRow.modelData.key, choice.modelData.value)
                                 implicitWidth: Math.max(Math.round(win.uiSize * 4.2), Math.min(Math.round(win.uiSize * 14), choiceLabel.implicitWidth + 24))
-                                implicitHeight: Math.round(win.uiSize * 2)
+                                implicitHeight: Math.min(Math.round(win.uiSize * 2), settings.rowHeight - 2)
                                 radius: Math.min(4, theme.radius)
                                 color: chosen ? theme.accent : "transparent"
                                 border.color: chosen || readout ? "transparent" : theme.colors.selection
@@ -242,6 +253,7 @@ Popup {
                 }
             }
             Label {
+                id: keysHint
                 Layout.fillWidth: true
                 Layout.topMargin: 6
                 horizontalAlignment: Text.AlignHCenter
