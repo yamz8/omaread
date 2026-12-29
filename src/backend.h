@@ -86,7 +86,9 @@ class Backend : public QObject {
     Q_PROPERTY(int readingSize READ readingSize WRITE setReadingSize NOTIFY readingWidthChanged)
     // The reading text's size as a multiple of the desktop's text size.
     Q_PROPERTY(double textScale READ textScale WRITE setTextScale NOTIFY settingsChanged)
-    Q_PROPERTY(bool tintPages READ tintPages WRITE setTintPages NOTIFY settingsChanged)
+    // Pages in the theme's colors: kept for PDFs and for comics apart, and
+    // here for the kind of book open.
+    Q_PROPERTY(bool tintPages READ tintPages WRITE setTintPages NOTIFY tintChanged)
     // Two pages side by side, as a printed book or comic opens.
     Q_PROPERTY(bool spread READ spread WRITE setSpread NOTIFY settingsChanged)
     // A flowing book open at two pages. Apart from the one above, so comics
@@ -237,7 +239,7 @@ public:
     void setReadingWidth(int width);
     double textScale() const { return m_textScale; }
     void setTextScale(double scale);
-    bool tintPages() const { return m_tintPages; }
+    bool tintPages() const { return m_book && m_book->kind == Book::Kind::Comic ? m_tintComics : m_tintPages; }
     void setTintPages(bool tint);
     // The color an EPUB's ink images are drawn in: the theme's text color.
     void setInk(const QColor &ink);
@@ -493,6 +495,7 @@ signals:
     // The book open was just read to its end.
     void bookFinished();
     void statsChanged();
+    void tintChanged();
     void targetChanged();
     void searchChanged();
     void hitChanged();
@@ -676,6 +679,7 @@ private:
     int m_readingSize = 18;
     double m_textScale = defaultTextScale;
     bool m_tintPages = false;
+    bool m_tintComics = false;
     // A book reads best in a serif, as printed books are set.
     double m_wordsPerMinute = defaultWordsPerMinute;
     QString m_progressShows = "chapter";

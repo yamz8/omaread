@@ -89,6 +89,7 @@ Backend::Backend(const QString &stateDirectory, FilePicker *picker, QObject *par
         emit notebookChanged();
     });
     connect(this, &Backend::bookChanged, this, &Backend::tocChanged);
+    connect(this, &Backend::bookChanged, this, &Backend::tintChanged);
     m_scanTimer.setSingleShot(true);
     m_scanTimer.setInterval(400);
     connect(&m_scanTimer, &QTimer::timeout, this, &Backend::scanFolders);
@@ -148,6 +149,8 @@ bool Backend::readState() {
     const QJsonObject state = document.object();
     m_textScale = std::clamp(state.value("textScale").toDouble(defaultTextScale), 0.8, 4.0);
     m_tintPages = state.value("tintPages").toBool();
+    // One choice for both until they were kept apart.
+    m_tintComics = state.value("tintComics").toBool(m_tintPages);
     m_spread = state.value("spread").toBool();
     m_facingPages = state.value("facingPages").toBool();
     if (const QString transition = state.value("transition").toString(); transitions().contains(transition))
@@ -270,7 +273,7 @@ void Backend::save() {
                                       return marks;
                                   }()}});
     const QJsonObject state{
-        {"textScale", m_textScale}, {"tintPages", m_tintPages}, {"spread", m_spread}, {"facingPages", m_facingPages},
+        {"textScale", m_textScale}, {"tintPages", m_tintPages}, {"tintComics", m_tintComics}, {"spread", m_spread}, {"facingPages", m_facingPages},
         {"transition", m_transition}, {"voice", m_voice}, {"voiceSpeed", m_voiceSpeed},
         {"typeface", m_typeface},   {"lineSpacing", m_lineSpacing}, {"columnWidth", m_columnWidth},
         {"justify", m_justify}, {"wordsPerMinute", m_wordsPerMinute},
@@ -759,10 +762,11 @@ void Backend::setTextScale(double scale) {
 }
 
 void Backend::setTintPages(bool tint) {
-    if (tint == m_tintPages)
+    bool &kept = m_book && m_book->kind == Book::Kind::Comic ? m_tintComics : m_tintPages;
+    if (tint == kept)
         return;
-    m_tintPages = tint;
-    emit settingsChanged();
+    kept = tint;
+    emit tintChanged();
     scheduleSave();
 }
 

@@ -50,7 +50,7 @@ If Omaread can't read the library file, it warns you and leaves the file alone. 
 
 ## Comics and PDFs
 
-Pages can be shown two side by side (`D`), fitted to the width (`W`), tinted to the theme (`I`), and trimmed of their white margins (`C`); `Ctrl` with the scroll wheel, or a pinch, zooms around the pointer. `V` reads a comic panel by panel, each one zoomed to fill the window with the rest of the page dimmed. A manga is read right to left when its `ComicInfo.xml` says so, and `R` changes it for any book. A PDF locked with a password asks for it, and never keeps it.
+Pages can be shown two side by side (`D`), fitted to the width (`W`), shown in the theme's colors (`I`, or the disc in the footer; a PDF's photographs keep their own), and trimmed of their white margins (`C`); `Ctrl` with the scroll wheel, or a pinch, zooms around the pointer. `V` reads a comic panel by panel, each one zoomed to fill the window with the rest of the page dimmed. A manga is read right to left when its `ComicInfo.xml` says so, and `R` changes it for any book. A PDF locked with a password asks for it, and never keeps it.
 
 ## Commands
 

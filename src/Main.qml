@@ -1502,6 +1502,10 @@ ApplicationWindow {
             if (sheets.itemAt(i))
                 sheets.itemAt(i).clearSelection()
     }
+    function toggleTint() {
+        backend.tintPages = !backend.tintPages
+        say(backend.tintPages ? qsTr("Pages in the theme's colors") : qsTr("Pages in their own colors"))
+    }
     function say(text, undo) {
         toast = text
         win.undo = undo || null
@@ -1724,7 +1728,7 @@ ApplicationWindow {
     Shortcut { sequence: "0"; enabled: win.reading; onActivated: win.resize(0) }
     Shortcut { sequence: "W"; enabled: win.reading && backend.paged; onActivated: { win.fitWidth = !win.fitWidth; win.zoom = 1; Qt.callLater(win.restore) } }
     Shortcut { sequence: "D"; enabled: win.reading; onActivated: backend.paged ? backend.spread = !backend.spread : win.turnFacingPages() }
-    Shortcut { sequence: "I"; enabled: win.reading && backend.paged; onActivated: backend.tintPages = !backend.tintPages }
+    Shortcut { sequence: "I"; enabled: win.reading && backend.paged; onActivated: win.toggleTint() }
     Shortcut {
         sequence: "S"
         enabled: backend.open && !backend.paged && (!win.busy || settings.visible)
@@ -3487,7 +3491,9 @@ ApplicationWindow {
                         objectName: "chapter"
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, Math.max(0, parent.width - whereLabel.implicitWidth - 32), Math.max(0, statusBar.side))
+                        width: Math.min(implicitWidth, Math.max(0, parent.width - whereLabel.implicitWidth - 32
+                                                                        - (tintButton.visible ? tintButton.width + 14 : 0)),
+                                        Math.max(0, statusBar.side))
                         // Explicit, so mirroring moves it to the right in a
                         // right-to-left language.
                         horizontalAlignment: Text.AlignLeft
@@ -3508,12 +3514,57 @@ ApplicationWindow {
                             ToolTip.text: qsTr("Contents  (T)")
                         }
                     }
+                    // A PDF's or comic's pages in the theme's colors or their own: a
+                    // disc half dark, filled in the accent while they are the theme's.
+                    // At the end of the line, where no change of words moves it.
+                    Canvas {
+                        id: tintButton
+                        objectName: "tintButton"
+                        visible: backend.paged
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.round(win.uiSize * 0.95)
+                        height: width
+                        readonly property bool on: backend.tintPages
+                        readonly property color ink: on ? win.accentInk : tintArea.containsMouse ? theme.foreground : win.muted
+                        onInkChanged: requestPaint()
+                        onPaint: {
+                            const g = getContext("2d"), r = width / 2
+                            g.reset()
+                            g.strokeStyle = ink
+                            g.fillStyle = ink
+                            g.lineWidth = 1.5
+                            g.beginPath()
+                            g.arc(r, r, r - 1, 0, 2 * Math.PI)
+                            g.stroke()
+                            g.beginPath()
+                            g.arc(r, r, r - 1, -Math.PI / 2, Math.PI / 2)
+                            g.fill()
+                        }
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: qsTr("Pages in the theme's colors")
+                        Accessible.checked: on
+                        Accessible.onPressAction: if (!win.busy) win.toggleTint()
+                        MouseArea {
+                            id: tintArea
+                            anchors.fill: parent
+                            anchors.margins: -6
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (!win.busy) win.toggleTint()
+                            ToolTip.visible: containsMouse
+                            ToolTip.delay: 600
+                            ToolTip.text: qsTr("Pages in the theme's colors") + "  (I)"
+                        }
+                    }
                     Label {
                         id: whereLabel
                         objectName: "where"
-                        anchors.right: parent.right
+                        anchors.right: tintButton.visible ? tintButton.left : parent.right
+                        anchors.rightMargin: tintButton.visible ? 14 : 0
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, parent.width * 0.6, Math.max(0, statusBar.side))
+                        width: Math.min(implicitWidth, parent.width * 0.6,
+                                        Math.max(0, statusBar.side - (tintButton.visible ? tintButton.width + 14 : 0)))
                         horizontalAlignment: Text.AlignRight
                         // A word that something happened takes its place for a
                         // moment, in the accent, as Omarchy's apps say it: in

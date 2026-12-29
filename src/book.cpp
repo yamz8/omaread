@@ -1667,6 +1667,25 @@ QImage Book::renderPage(int page, const QSize &requested, const QColor &backgrou
     if (image.isNull() || !background.isValid() || !foreground.isValid())
         return image;
 
+    // A document's photographs would be negatives in a dark theme. They are
+    // looked for once a page, in a drawing large enough to tell from words.
+    if (kind == Kind::Pdf) {
+        QList<QRectF> pictures;
+        bool known = false;
+        {
+            QMutexLocker lock(&m_pictureMutex);
+            known = m_pictures.contains(page);
+            pictures = m_pictures.value(page);
+        }
+        if (!known) {
+            const double shape = page < aspects.size() && aspects[page] > 0 ? aspects[page] : 0.7071;
+            pictures = findPictures(image.width() >= 700 ? image : renderPage(page, QSize(900, qRound(900 / shape))));
+            QMutexLocker lock(&m_pictureMutex);
+            m_pictures.insert(page, pictures);
+        }
+        return themed(image, background, foreground, pictures);
+    }
+
     // A tint keeps the page's lightness and swaps its colors for the theme's:
     // white paper becomes the background and black ink the foreground.
     QRgb ramp[256];
@@ -1680,6 +1699,299 @@ QImage Book::renderPage(int page, const QSize &requested, const QColor &backgrou
         auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
         for (int x = 0; x < image.width(); ++x)
             line[x] = ramp[qGray(line[x])];
+    }
+    return image;
+}
+
+QList<QRectF> Book::findPictures(const QImage &page) {
+    if (page.width() < 80 || page.height() < 80)
+        return {};
+    const QImage image = page.convertToFormat(QImage::Format_Grayscale8);
+    const int width = image.width(), height = image.height();
+    // The page in tiles about a word's height, each with the shade of what
+    // its marks are on: between a text's letters there is always some paper.
+    const int tile = std::max(6, width / 80);
+    const int columns = (width + tile - 1) / tile, rows = (height + tile - 1) / tile, count = columns * rows;
+    QList<int> ground(count);
+    QList<bool> marked(count);
+    for (int at = 0; at < count; ++at) {
+        const int left = at % columns * tile, top = at / columns * tile;
+        const int right = std::min(width, left + tile), bottom = std::min(height, top + tile);
+        int shades[256] = {}, darkest = 255;
+        for (int y = top; y < bottom; ++y) {
+            const uchar *line = image.constScanLine(y);
+            for (int x = left; x < right; ++x) {
+                ++shades[line[x]];
+                darkest = std::min(darkest, int(line[x]));
+            }
+        }
+        int above = (right - left) * (bottom - top) * 15 / 100, shade = 255;
+        while (shade > 0 && (above -= shades[shade]) >= 0)
+            --shade;
+        ground[at] = shade;
+        marked[at] = shade - darkest > 60;
+    }
+    // Every tile reached from one through neighbors that `joined` allows.
+    const auto reachFrom = [&](int start, QList<bool> &seen, const auto &joined) {
+        QList<int> reach{start};
+        seen[start] = true;
+        for (qsizetype i = 0; i < reach.size(); ++i) {
+            const int at = reach[i], column = at % columns;
+            const auto visit = [&](bool inside, int next) {
+                if (!inside || seen[next] || !joined(at, next))
+                    return;
+                seen[next] = true;
+                reach << next;
+            };
+            visit(column > 0, at - 1);
+            visit(column + 1 < columns, at + 1);
+            visit(at >= columns, at - columns);
+            visit(at + columns < count, at + columns);
+        }
+        return reach;
+    };
+    const auto median = [&](const QList<int> &tiles) {
+        QList<int> shades;
+        shades.reserve(tiles.size());
+        for (const int at : tiles)
+            shades << ground[at];
+        std::nth_element(shades.begin(), shades.begin() + shades.size() / 2, shades.end());
+        return shades[shades.size() / 2];
+    };
+
+    // The paper is a light sheet that reaches the page's edge and changes
+    // shade only slowly, as a scan does toward its spine. A sky does too: the
+    // paper is white, or most of the page's edge, or has words on it.
+    QList<bool> paper(count, false), seen(count, false);
+    const int edge = 2 * (columns + rows) - 4;
+    for (int start = 0; start < count; ++start) {
+        if (seen[start])
+            continue;
+        const QList<int> sheet = reachFrom(start, seen, [&](int from, int to) { return std::abs(ground[from] - ground[to]) <= 8; });
+        int onEdge = 0, words = 0;
+        for (const int at : sheet) {
+            const int column = at % columns, row = at / columns;
+            onEdge += column == 0 || row == 0 || column == columns - 1 || row == rows - 1;
+            words += marked[at];
+        }
+        const int shade = onEdge > 0 ? median(sheet) : 0;
+        if (shade >= 235 || (shade >= 100 && (onEdge * 10 >= edge * 6 || (onEdge * 4 >= edge && words * 10 >= sheet.size()))))
+            for (const int at : sheet)
+                paper[at] = true;
+    }
+
+    QList<QRectF> pictures;
+    seen = paper;
+    for (int start = 0; start < count; ++start) {
+        if (seen[start])
+            continue;
+        // Everything touching it that isn't paper, and the box around that.
+        const QList<int> reach = reachFrom(start, seen, [](int, int) { return true; });
+        QRect box(start % columns, start / columns, 1, 1);
+        for (const int at : reach)
+            box |= QRect(at % columns, at / columns, 1, 1);
+        // Both against the width: a page can be any number of screens long.
+        if (box.width() * tile < width * 0.05 || box.height() * tile < width * 0.05
+            || reach.size() < box.width() * box.height() * 0.6)
+            continue;
+        // To the picture's own edge, which a tile only comes near: where it is
+        // unlike the paper on that side, as a scan's sides can differ.
+        // Tile by tile, and where there is none beside it, the side's usual.
+        const auto paperIn = [&](const QRect &strip) {
+            QList<int> sheet, tiles;
+            for (int row = strip.top(); row <= strip.bottom(); ++row)
+                for (int column = strip.left(); column <= strip.right(); ++column) {
+                    const int at = row * columns + column;
+                    const bool found = row >= 0 && column >= 0 && row < rows && column < columns && paper[at];
+                    sheet << (found ? ground[at] : -1);
+                    if (found)
+                        tiles << at;
+                }
+            const int usual = tiles.isEmpty() ? -256 : median(tiles);
+            std::replace(sheet.begin(), sheet.end(), -1, usual);
+            return sheet;
+        };
+        const auto unlike = [](int shade, int sheet) { return std::abs(shade - sheet) > 12; };
+        const QList<int> paperLeft = paperIn(QRect(box.left() - 1, box.top(), 1, box.height()));
+        const QList<int> paperRight = paperIn(QRect(box.right() + 1, box.top(), 1, box.height()));
+        const QList<int> paperTop = paperIn(QRect(box.left(), box.top() - 1, box.width(), 1));
+        const QList<int> paperBottom = paperIn(QRect(box.left(), box.bottom() + 1, box.width(), 1));
+        int left = box.left() * tile, top = box.top() * tile;
+        int right = std::min(width, (box.right() + 1) * tile), bottom = std::min(height, (box.bottom() + 1) * tile);
+        const auto columnFull = [&](int x, const QList<int> &sheet) {
+            int other = 0;
+            for (int y = top; y < bottom; ++y)
+                other += unlike(image.constScanLine(y)[x], sheet[std::clamp(y / tile - box.top(), 0, box.height() - 1)]);
+            return other * 3 > (bottom - top) * 2;
+        };
+        const auto rowFull = [&](int y, const QList<int> &sheet) {
+            const uchar *line = image.constScanLine(y);
+            int other = 0;
+            for (int x = left; x < right; ++x)
+                other += unlike(line[x], sheet[std::clamp(x / tile - box.left(), 0, box.width() - 1)]);
+            return other * 3 > (right - left) * 2;
+        };
+        bool rectangular = reach.size() >= box.width() * box.height() * 0.88;
+        if (rectangular) {
+            for (int i = 0; i < tile && left > 0 && columnFull(left - 1, paperLeft); ++i) --left;
+            for (int i = 0; i < tile && right < width && columnFull(right, paperRight); ++i) ++right;
+            for (int i = 0; i < tile && top > 0 && rowFull(top - 1, paperTop); ++i) --top;
+            for (int i = 0; i < tile && bottom < height && rowFull(bottom, paperBottom); ++i) ++bottom;
+            // Back past any words close enough to be taken with it.
+            for (int i = 0; i < tile * 3 && !columnFull(left, paperLeft); ++i) ++left;
+            for (int i = 0; i < tile * 3 && !columnFull(right - 1, paperRight); ++i) --right;
+            for (int i = 0; i < tile * 3 && !rowFull(top, paperTop); ++i) ++top;
+            for (int i = 0; i < tile * 3 && !rowFull(bottom - 1, paperBottom); ++i) --bottom;
+            // A small round one fills its tiles too, but not its corners.
+            const auto cornerEmpty = [&](int x, int y, const QList<int> &sheet) {
+                const int size = std::max(3, tile / 3);
+                for (int down = 0; down < size; ++down)
+                    for (int across = 0; across < size; ++across) {
+                        const int atX = x == left ? left + across : right - 1 - across;
+                        const int atY = y == top ? top + down : bottom - 1 - down;
+                        if (unlike(image.constScanLine(atY)[atX], sheet[std::clamp(atX / tile - box.left(), 0, box.width() - 1)]))
+                            return false;
+                    }
+                return true;
+            };
+            if (right - left > tile && bottom - top > tile)
+                rectangular = !cornerEmpty(left, top, paperTop) && !cornerEmpty(right, top, paperTop)
+                    && !cornerEmpty(left, bottom, paperBottom) && !cornerEmpty(right, bottom, paperBottom);
+        }
+        // A photograph has many tones, or, dark all over, many shades of a few.
+        // A panel behind words has one or two, or is light and even all over.
+        // Hatching is light too, but changes from every pixel to the next. Only
+        // the inside counts: a flat shape's soft edge has every tone.
+        qint64 shades[256] = {}, tones[16] = {}, changes = 0, all = 0;
+        const auto taken = [&](int column, int row) {
+            return column < 0 || row < 0 || column >= columns || row >= rows || !paper[row * columns + column];
+        };
+        for (const bool inside : {true, false}) {
+            for (const int at : reach) {
+                const int column = at % columns, row = at / columns;
+                if (inside && !(taken(column - 1, row) && taken(column + 1, row) && taken(column, row - 1) && taken(column, row + 1)))
+                    continue;
+                const int toX = std::min(width, (column + 1) * tile), toY = std::min(height, (row + 1) * tile);
+                for (int y = row * tile; y < toY; ++y) {
+                    const uchar *line = image.constScanLine(y);
+                    for (int x = column * tile; x < toX; ++x, ++all) {
+                        ++shades[line[x]];
+                        changes += x > 0 ? std::abs(line[x] - line[x - 1]) : 0;
+                    }
+                }
+            }
+            if (all > 0)
+                break;
+        }
+        for (int shade = 0; shade < 256; ++shade)
+            tones[shade / 16] += shades[shade];
+        const auto fine = std::count_if(std::begin(shades), std::end(shades), [&](qint64 n) { return n * 200 >= all; });
+        int many = 0;
+        bool mostlyLight = false;
+        for (int tone = 0; tone < 16; ++tone) {
+            many += tones[tone] * 50 >= all;
+            mostlyLight = mostlyLight || (tone >= 10 && (tones[tone] + (tone < 15 ? tones[tone + 1] : 0)) * 2 >= all);
+        }
+        if (many < 6 && fine < 16)
+            continue;
+        if (mostlyLight) {
+            int pairs = 0, uneven = 0;
+            for (const int at : reach)
+                for (const int next : {at % columns + 1 < columns ? at + 1 : -1, at + columns < count ? at + columns : -1})
+                    if (next >= 0 && !paper[next]) {
+                        ++pairs;
+                        uneven += std::abs(ground[at] - ground[next]) > 8;
+                    }
+            if (uneven * 10 < pairs || changes > all * 12)
+                continue;
+        }
+        const auto keep = [&](int x, int y, int toX, int toY) {
+            pictures << QRectF(QPointF(double(x) / width, double(y) / height), QPointF(double(toX) / width, double(toY) / height));
+        };
+        if (rectangular) {
+            keep(left, top, right, bottom);
+            continue;
+        }
+        // A round or turned one, or several that touch, line by line, so
+        // the paper and words in the box's corners are the page's.
+        QList<QPair<int, int>> spans(box.height(), {columns, -1});
+        for (const int at : reach) {
+            auto &span = spans[at / columns - box.top()];
+            span = {std::min(span.first, at % columns), std::max(span.second, at % columns)};
+        }
+        // Outward from its tiles while there is picture, for the part of its
+        // edge that is mostly paper, and inward past any paper.
+        const auto keepLine = [&](int y) {
+            const int row = std::clamp(y / tile - box.top(), 0, box.height() - 1);
+            const auto &span = spans[row];
+            const uchar *line = image.constScanLine(y);
+            int from = span.first * tile, to = std::min(width, (span.second + 1) * tile);
+            const int farLeft = std::max(0, from - tile), farRight = std::min(width, to + tile);
+            while (from > farLeft && unlike(line[from - 1], paperLeft[row])) --from;
+            while (to < farRight && unlike(line[to], paperRight[row])) ++to;
+            while (from < to && !unlike(line[from], paperLeft[row])) ++from;
+            while (to > from && !unlike(line[to - 1], paperRight[row])) --to;
+            if (from < to)
+                keep(from, y, to, y + 1);
+            return from < to;
+        };
+        const int first = box.top() * tile, last = std::min(height, (box.bottom() + 1) * tile);
+        for (int y = first; y < last; ++y)
+            keepLine(y);
+        for (int y = first - 1; y >= std::max(0, first - tile) && keepLine(y); --y) {}
+        for (int y = last; y < std::min(height, last + tile) && keepLine(y); ++y) {}
+    }
+    return pictures;
+}
+
+QImage Book::themed(const QImage &page, const QColor &background, const QColor &foreground,
+                    const QList<QRectF> &pictures) {
+    QImage image = page.convertToFormat(QImage::Format_RGB32);
+    int red[256], green[256], blue[256];
+    for (int level = 0; level < 256; ++level) {
+        const double t = level / 255.0;
+        red[level] = int(foreground.red() + (background.red() - foreground.red()) * t);
+        green[level] = int(foreground.green() + (background.green() - foreground.green()) * t);
+        blue[level] = int(foreground.blue() + (background.blue() - foreground.blue()) * t);
+    }
+    // Most of a page is one white and one black, looked up at once.
+    QRgb plain[256];
+    for (int level = 0; level < 256; ++level)
+        plain[level] = qRgb(red[level], green[level], blue[level]);
+    QList<QRect> kept;
+    for (const QRectF &picture : pictures)
+        kept << QRect(QPoint(qRound(picture.left() * image.width()), qRound(picture.top() * image.height())),
+                      QPoint(qRound(picture.right() * image.width()) - 1, qRound(picture.bottom() * image.height()) - 1));
+    for (int y = 0; y < image.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        // Up to the next picture on this line, then on from its far side.
+        const auto pictureFrom = [&](int x) {
+            QPair<int, int> next(image.width(), image.width());
+            for (const QRect &r : std::as_const(kept))
+                if (y >= r.top() && y <= r.bottom() && r.right() >= x && r.left() < next.first)
+                    next = {std::max(x, r.left()), r.right() + 1};
+            return next;
+        };
+        auto next = pictureFrom(0);
+        for (int x = 0; x < image.width(); ++x) {
+            while (x >= next.first && x < image.width()) {
+                x = next.second;
+                next = pictureFrom(x);
+            }
+            if (x >= image.width())
+                break;
+            const int r = qRed(line[x]), g = qGreen(line[x]), b = qBlue(line[x]), grey = qGray(line[x]);
+            if (r == g && g == b) {
+                line[x] = plain[grey];
+                continue;
+            }
+            // The lightness is the theme's; a color that is one, and not the
+            // yellow of old paper or a letter's soft edge, is laid over it.
+            const int strength = std::clamp(std::max({r, g, b}) - std::min({r, g, b}) - 24, 0, 48);
+            line[x] = qRgb(std::clamp(red[grey] + (r - grey) * strength / 48, 0, 255),
+                           std::clamp(green[grey] + (g - grey) * strength / 48, 0, 255),
+                           std::clamp(blue[grey] + (b - grey) * strength / 48, 0, 255));
+        }
     }
     return image;
 }

@@ -211,6 +211,14 @@ public:
     // Whether an image is ink, and the image redrawn in another color.
     static bool isInk(const QImage &image);
     static QImage inked(const QImage &image, const QColor &ink);
+    // Where a page's photographs lie, as fractions of it: areas of many tones
+    // on the paper, one that isn't a rectangle as a line of it each. Words,
+    // line drawings, flat panels and a scan's paper are none.
+    static QList<QRectF> findPictures(const QImage &page);
+    // A page in the theme's colors, its pictures left as they are and what is
+    // drawn in color keeping its hue.
+    static QImage themed(const QImage &page, const QColor &background, const QColor &foreground,
+                         const QList<QRectF> &pictures);
 
 private:
     Book() = default;
@@ -230,6 +238,9 @@ private:
     // section to a core, and kept: laying out a chapter's HTML to read its
     // words is what a search spends its time on.
     mutable QMutex m_plainMutex;
+    // Each page's pictures, found the first time it is drawn in the theme.
+    mutable QMutex m_pictureMutex;
+    mutable QHash<int, QList<QRectF>> m_pictures;
     mutable QMutex m_tocMutex;
     mutable QList<int> m_tocOffsets;
     mutable bool m_tocOffsetsReady = false;
