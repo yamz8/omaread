@@ -49,6 +49,9 @@ TextEdit {
                 const at = backend.highlightAt(chapter.positionAt(point.position.x, point.position.y))
                 if (at >= 0)
                     win.showSelectionBar(at)
+                // While listening, a click takes the voice to the sentence.
+                else if (win.speaker.active && !win.busy)
+                    win.speaker.moveTo(chapter.positionAt(point.position.x, point.position.y))
             }
         }
     }

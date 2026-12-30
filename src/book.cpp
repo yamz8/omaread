@@ -967,6 +967,8 @@ bool Book::loadEpub(Error *error) {
             coverId = attributes.value("content").toString();
         } else if (name == u"creator" && author.isEmpty()) {
             author = opf.readElementText(QXmlStreamReader::IncludeChildElements).simplified();
+        } else if (name == u"language" && language.isEmpty()) {
+            language = opf.readElementText(QXmlStreamReader::IncludeChildElements).simplified();
         } else if (name == u"item") {
             manifest.insert(attributes.value("id").toString(),
                             {resolve(opfPath, attributes.value("href").toString()),

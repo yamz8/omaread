@@ -10,7 +10,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Concurrent Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Concurrent Multimedia Test)
 # EPUBs and comic archives are ZIP, RAR, 7z or tar files.
 find_package(LibArchive REQUIRED)
 # PDFs are drawn with poppler, as Signed draws them.
@@ -25,6 +25,7 @@ add_library(omaread_core STATIC ${omaread_sources})
 target_include_directories(omaread_core PUBLIC src)
 target_link_libraries(omaread_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Concurrent
+  Qt6::Multimedia
   LibArchive::LibArchive PkgConfig::POPPLER)
 target_compile_options(omaread_core PUBLIC -Wall -Wextra)
 target_compile_definitions(omaread_core PUBLIC OMAREAD_VERSION="${PROJECT_VERSION}")
