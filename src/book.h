@@ -75,7 +75,7 @@ struct PageLink {
 // chapter, as text the window lays out in the theme's colors.
 class Book {
 public:
-    enum class Kind { Pdf, Epub, Comic, Markdown, Text };
+    enum class Kind { Pdf, Epub, Comic, Markdown, Text, Json };
     enum class Error { None, Missing, Unreadable, Unsupported, Locked, WrongPassword, Empty, Protected };
 
     ~Book();
@@ -160,6 +160,7 @@ public:
     // reading the rest of the book; false if it couldn't be read.
     static bool readSeries(const QString &path, QString *series, double *index);
     static void readSeries(const QByteArray &opf, QString *series, double *index);
+    static bool isJsonBook(const QString &path);
 
     // The words read once the given place is reached, and all there are.
     qint64 wordsBefore(int section, double position) const;
@@ -169,6 +170,7 @@ public:
     int id = 0;
 
     bool paged() const { return kind == Kind::Pdf || kind == Kind::Comic; }
+    bool isRichText() const { return kind == Kind::Epub || kind == Kind::Json; }
     int sectionCount() const { return paged() ? int(aspects.size()) : int(sections.size()); }
     // How long it is, in words: a paged book's pages counted as a page of
     // print holds, so a comic and a novel stand by their size as books.
@@ -224,6 +226,7 @@ private:
     bool loadComic(Error *error);
     bool loadMarkdown(Error *error);
     bool loadText(Error *error);
+    bool loadJson(Error *error);
 
     QByteArray m_password;
     // Comic pages, as their encoded bytes, and an EPUB's images.

@@ -568,7 +568,7 @@ ApplicationWindow {
              : filter === "finished" ? book.finished : true
     }
     // And of which type: an EPUB is a book; a PDF, Markdown or text, a document.
-    function typeOf(book) { return book.kind === "epub" ? "books" : book.kind === "comic" ? "comics" : "documents" }
+    function typeOf(book) { return book.kind === "epub" || book.kind === "json" ? "books" : book.kind === "comic" ? "comics" : "documents" }
     // The types the library holds: only with more than one is there a choice.
     readonly property var libraryTypes: ["books", "comics", "documents"].filter(t => backend.library.some(b => typeOf(b) === t))
     // Those of them shown, or all when every one it holds is hidden, so the

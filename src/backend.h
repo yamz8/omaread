@@ -682,5 +682,6 @@ private:
     bool m_panelView = false;
     // As on a Kindle, pages change at once until the reader picks a turn.
     QString m_transition = "none";
+    QHash<QString, QPair<QString, bool>> m_jsonBookCache;
     QTimer m_saveTimer;
 };

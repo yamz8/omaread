@@ -6598,6 +6598,233 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void jsonBooksLoadOmarchyLibrarySafely() {
+        QTemporaryDir state, files, outside;
+        FakePicker picker;
+
+        // 1. Valid omarchy-library JSON with cover inside the book's own folder,
+        //    poetry line-break marks at exact offsets, and a kind-10 inline image.
+        QDir(files.path()).mkpath("book/covers");
+        QDir(files.path()).mkpath("book/images");
+        auto writePng = [](const QString &p) {
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(png(40, 60));
+            f.close();
+        };
+        writePng(files.filePath("book/covers/poem.jpg"));
+        writePng(files.filePath("book/images/plate1.png"));
+        writePng(outside.filePath("secret.png"));
+
+        const QString poemPath = files.filePath("book/poem.json");
+        writeText(poemPath, R"({
+            "id": "poem",
+            "author": "John Milton",
+            "cover": "covers/poem.jpg",
+            "books": [["poem", "Paradise Sample", "Paradise", 2, 1, "Public domain"]],
+            "chapterTitles": { "poem": ["Book I", "Plates"] },
+            "chapters": [
+                [[1, 1, "Of Mans First Disobedience, and the Fruit Of that Forbidden Tree", [[0, 2, 1], [42, 2, 1]], [[8, 13, 1]]]],
+                [[1, 1, "Engraved plate 1", [[0, 10, 0, "images/plate1.png"]], []]]
+            ]
+        })");
+
+        Book::Error error = Book::Error::None;
+        const auto poem = Book::load(poemPath, 1, &error);
+        QVERIFY2(poem != nullptr, qPrintable(QString::number(int(error))));
+        QCOMPARE(poem->kind, Book::Kind::Json);
+        QCOMPARE(poem->title, QString("Paradise Sample"));
+        QCOMPARE(poem->author, QString("John Milton"));
+        QCOMPARE(poem->sectionCount(), 2);
+        QVERIFY(!poem->cover(120).isNull());
+        // Verse marks split the passage at offset 42 into separate lines rather than prose.
+        QVERIFY(poem->sections[0].contains("<i>First</i>"));
+        QVERIFY(poem->sections[0].contains("Fruit</p><p style=\"margin-left: 1.5em"));
+        // Kind-10 image mark embeds the local image resource, centers it via fitImages,
+        // and keeps the caption.
+        QVERIFY(poem->sections[1].contains(Book::resourceUrl(1, "img_0_plate1.png")));
+        QVERIFY(poem->sections[1].contains("Engraved plate 1"));
+        QVERIFY(!poem->resource("img_0_plate1.png").isNull());
+        QVERIFY(Book::fitImages(poem->sections[1], 400).contains("margin-left: 180px"));
+
+        // 2. Repeated references to the same image deduplicate to one stored resource,
+        //    and total image memory per book is capped at 64 MiB across distinct images.
+        QDir(files.path()).mkpath("images_test/images");
+        writePng(files.filePath("images_test/images/shared.png"));
+        QString repeatedPassages;
+        for (int i = 0; i < 20; ++i) {
+            if (i > 0)
+                repeatedPassages += ',';
+            repeatedPassages += QString(R"([%1, %1, "Plate %1", [[0, 10, 0, "images/shared.png"]], []])").arg(i + 1);
+        }
+        const QString dupPath = files.filePath("images_test/dup.json");
+        writeText(dupPath, QString(R"({
+            "id": "dup",
+            "books": [["dup", "Dedup Test", "Dedup", 1, 1, ""]],
+            "chapters": [[%1]]
+        })").arg(repeatedPassages).toUtf8());
+        const auto dup = Book::load(dupPath, 10, &error);
+        QVERIFY(dup != nullptr);
+        QVERIFY(!dup->resource("img_0_shared.png").isNull());
+        QVERIFY(dup->resource("img_1_shared.png").isNull());
+        QCOMPARE(dup->sections[0].count(Book::resourceUrl(10, "img_0_shared.png")), 20);
+
+        // Five distinct ~14 MiB BMPs (~70 MiB total) hit the 64 MiB per-book cap after the fourth.
+        auto writeLargeBmp = [](const QString &p, int width, int height) {
+            const int rowStride = (width * 3 + 3) & ~3;
+            const int pixelBytes = rowStride * height;
+            const int fileSize = 54 + pixelBytes;
+            QByteArray bmp(fileSize, '\0');
+            auto put32 = [&](int off, quint32 v) {
+                bmp[off] = char(v & 0xff);
+                bmp[off + 1] = char((v >> 8) & 0xff);
+                bmp[off + 2] = char((v >> 16) & 0xff);
+                bmp[off + 3] = char((v >> 24) & 0xff);
+            };
+            bmp[0] = 'B';
+            bmp[1] = 'M';
+            put32(2, quint32(fileSize));
+            put32(10, 54);
+            put32(14, 40);
+            put32(18, quint32(width));
+            put32(22, quint32(height));
+            bmp[26] = 1;
+            bmp[28] = 24;
+            put32(34, quint32(pixelBytes));
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write(bmp), qint64(bmp.size()));
+            f.close();
+        };
+        QDir(files.path()).mkpath("cap_test/images");
+        QString capPassages;
+        for (int i = 0; i < 5; ++i) {
+            writeLargeBmp(files.filePath(QString("cap_test/images/big_%1.bmp").arg(i)), 2200, 2200);
+            if (i > 0)
+                capPassages += ',';
+            capPassages += QString(R"([%1, %1, "Big %1", [[0, 10, 0, "images/big_%2.bmp"]], []])").arg(i + 1).arg(i);
+        }
+        const QString capPath = files.filePath("cap_test/cap.json");
+        writeText(capPath, QString(R"({
+            "id": "cap",
+            "books": [["cap", "Cap Test", "Cap", 1, 1, ""]],
+            "chapters": [[%1]]
+        })").arg(capPassages).toUtf8());
+        const auto capped = Book::load(capPath, 11, &error);
+        QVERIFY(capped != nullptr);
+        QVERIFY(!capped->resource("img_0_big_0.bmp").isNull());
+        QVERIFY(!capped->resource("img_3_big_3.bmp").isNull());
+        QVERIFY(capped->resource("img_4_big_4.bmp").isNull());
+        QVERIFY(capped->sections[0].contains("Big 5")); // caption still kept when image exceeds cap
+
+        // 3. Real omarchy-library checkout layout: <root>/data/<id>/all.json with cover and
+        //    inline images under <root>/assets/, while escaping symlinks inside assets/ are refused.
+        QDir(files.path()).mkpath("checkout/data/iliad");
+        QDir(files.path()).mkpath("checkout/assets/covers");
+        QDir(files.path()).mkpath("checkout/assets/books/iliad");
+        writePng(files.filePath("checkout/assets/covers/iliad.jpg"));
+        writePng(files.filePath("checkout/assets/books/iliad/plate.png"));
+        QVERIFY(QFile::link(outside.filePath("secret.png"), files.filePath("checkout/assets/covers/escaped.png")));
+
+        const QString checkoutPath = files.filePath("checkout/data/iliad/all.json");
+        writeText(checkoutPath, R"({
+            "id": "iliad",
+            "author": "Homer",
+            "cover": "assets/covers/iliad.jpg",
+            "books": [["iliad", "The Iliad", "Iliad", 1, 1, ""]],
+            "chapters": [[[1, 1, "Frontispiece", [[0, 10, 0, "assets/books/iliad/plate.png"]], []]]]
+        })");
+        const auto fromCheckout = Book::load(checkoutPath, 12, &error);
+        QVERIFY(fromCheckout != nullptr);
+        QVERIFY(!fromCheckout->cover(120).isNull());
+        QVERIFY(!fromCheckout->resource("img_0_plate.png").isNull());
+
+        const QString checkoutEscape = files.filePath("checkout/data/iliad/escape.json");
+        writeText(checkoutEscape, R"({
+            "id": "esc",
+            "cover": "assets/covers/escaped.png",
+            "books": [["esc", "Escape", "Esc", 1, 1, ""]],
+            "chapters": [[[1, 1, "Safe.", [], []]]]
+        })");
+        const auto escapedCheckout = Book::load(checkoutEscape, 13, &error);
+        QVERIFY(escapedCheckout != nullptr);
+        QVERIFY(escapedCheckout->cover(120).isNull());
+        QFile::remove(checkoutEscape);
+        QFile::remove(files.filePath("checkout/assets/covers/escaped.png"));
+        QDir(files.filePath("images_test")).removeRecursively();
+        QDir(files.filePath("cap_test")).removeRecursively();
+        QDir(files.filePath("checkout")).removeRecursively();
+
+        // 2. Multi-book JSON loads every book in books[] with nested TOC entries.
+        const QString multiPath = files.filePath("multi.json");
+        writeText(multiPath, R"({
+            "id": "anthology",
+            "name": "Two Works",
+            "author": "Various",
+            "books": [
+                ["first", "First Book", "First", 1, 1, ""],
+                ["second", "Second Book", "Second", 2, 1, ""]
+            ],
+            "chapterTitles": { "first": ["Opening"] },
+            "chapters": [
+                [[1, 1, "One.", [], []]],
+                [[1, 1, "Two.", [], []]],
+                [[1, 1, "Three.", [], []]]
+            ]
+        })");
+        const auto multi = Book::load(multiPath, 2, &error);
+        QVERIFY(multi != nullptr);
+        QCOMPARE(multi->title, QString("Two Works"));
+        QCOMPARE(multi->sectionCount(), 3);
+        QCOMPARE(multi->toc.size(), 5);
+        QCOMPARE(multi->toc[0].title, QString("First Book"));
+        QCOMPARE(multi->toc[0].depth, 0);
+        QCOMPARE(multi->toc[1].title, QString("Opening"));
+        QCOMPARE(multi->toc[1].depth, 1);
+        QCOMPARE(multi->toc[2].title, QString("Second Book"));
+        QCOMPARE(multi->toc[3].title, QString("Chapter 1"));
+        QCOMPARE(multi->toc[4].title, QString("Chapter 2"));
+
+        // 3. Cover path hardening: /dev/zero, absolute paths, ../ traversal, and
+        //    symlinks escaping the book's folder are all rejected cleanly.
+        QDir(files.path()).mkpath("hostile");
+        QVERIFY(QFile::link(outside.filePath("secret.png"), files.filePath("hostile/escaped.png")));
+        for (const QString &badCover : {QString("/dev/zero"), outside.filePath("secret.png"),
+                                        QString("../secret.png"), QString("escaped.png")}) {
+            const QString badPath = files.filePath("hostile/test.json");
+            writeText(badPath, QString(R"({
+                "id": "h",
+                "cover": "%1",
+                "books": [["h", "Hostile", "H", 1, 1, ""]],
+                "chapters": [[[1, 1, "Safe text.", [], []]]]
+            })").arg(badCover).toUtf8());
+            const auto loaded = Book::load(badPath, 3, &error);
+            QVERIFY(loaded != nullptr);
+            QVERIFY2(loaded->cover(120).isNull(), qPrintable("Unexpectedly loaded cover: " + badCover));
+        }
+        QFile::remove(files.filePath("hostile/test.json"));
+        QFile::remove(files.filePath("hostile/escaped.png"));
+
+        // 4. Loose/non-book JSON is skipped by folder scanning, yet still opens directly as plain text.
+        const QString fakeBook = files.filePath("dune.json");
+        writeText(fakeBook, R"({"books":[{"title":"Dune","chapters":48}]})");
+        const QString pkgJson = files.filePath("package.json");
+        writeText(pkgJson, R"({"name": "not-a-book", "version": "1.0.0"})");
+        QVERIFY(!Book::isJsonBook(fakeBook));
+        QVERIFY(!Book::isJsonBook(pkgJson));
+
+        const auto asText1 = Book::load(fakeBook, 4, &error);
+        QVERIFY(asText1 != nullptr);
+        QCOMPARE(asText1->kind, Book::Kind::Text);
+        const auto asText2 = Book::load(pkgJson, 5, &error);
+        QVERIFY(asText2 != nullptr);
+        QCOMPARE(asText2->kind, Book::Kind::Text);
+
+        Backend backend(state.path(), &picker);
+        backend.setFolders({files.path()});
+        QCOMPARE(backend.library().size(), 2);
+    }
 };
 
 QTEST_MAIN(OmareadTests)

@@ -118,6 +118,7 @@ omaread skill install               # teach coding agents to use these commands
 - **PDF**: drawn page by page with poppler, as Signed draws them, with its outline, links, and words to search and copy.
 - **Comics**: the images in a ZIP, RAR, 7z or tar archive, in page-number order, and their `ComicInfo.xml`. Panels are found by the gutters between them.
 - **Markdown**: one section for each first- and second-level heading, which make up the table of contents.
+- **JSON**: reads `omarchy-library` book editions (chapters, verse/poetry marks, inline spans, cover art and local images inside the book's folder or an `omarchy-library` checkout's `assets/` directory; the public `omarchy-library` repository does not ship `assets/books/`, so illustrations only show when those files are present locally). Any other `.json` file opens as plain text.
 - **Text**: split into sections of about 20,000 characters, always between paragraphs, or between lines where a text has no blank ones.
 
 ## Building

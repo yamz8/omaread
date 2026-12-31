@@ -145,6 +145,7 @@ QList<Pages> paginate(const Book &book, const Page &page, const std::atomic_bool
         const QString &text = book.sections[section];
         switch (book.kind) {
         case Book::Kind::Epub:
+        case Book::Kind::Json:
             document.setHtml(Styling::sized(Book::fitImages(text, page.width), page.pixelSize));
             break;
         case Book::Kind::Markdown: document.setMarkdown(text); break;
