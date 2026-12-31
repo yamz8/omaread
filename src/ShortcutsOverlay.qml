@@ -57,6 +57,7 @@ Popup {
             { keys: "Ctrl+Z", action: qsTr("Put back the book just forgotten") },
             { keys: "/", action: qsTr("Search titles and authors") },
             { keys: "V", action: qsTr("Switch between shelves, grid and list") },
+            { keys: "C", action: qsTr("The Calibre library, or yours") },
             { keys: "S", action: qsTr("Change the sort order") },
             { keys: "Tab", action: qsTr("Filter by reading progress") },
             { keys: "T", action: qsTr("Library: books, comics or documents, when it holds more than one") },

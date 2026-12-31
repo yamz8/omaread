@@ -13,8 +13,10 @@ public:
     virtual ~FilePicker() = default;
 
     virtual void openDocument() = 0;
+    virtual void openDirectory() = 0;
 
 signals:
     void openSelected(const QUrl &url);
+    void directorySelected(const QUrl &url);
     void failed(const QString &message);
 };

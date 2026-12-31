@@ -38,6 +38,14 @@ Use the arrow keys to choose a book. Its title and author appear briefly at the 
 
 The library stands every book you've opened on a shelf, by its spine, the one you read last first, and opens each at the place you stopped. `S` orders it by title, author or progress, `Tab` shows only the books you're reading, haven't started or have finished, `T` shows only its books, its comics or its documents when it holds more than one of those, and the order's menu shows or hides each, `/` searches titles and authors, and `V` goes round the shelf, the books turned with their covers out, a grid of covers with how far you've read, and a list. `L` changes how the spines look. `-` shows a shelf more at once and `+` a shelf fewer, down to one with its books large, `0` as many as usually stand in the window; it's the books' size that is kept, so a larger window shows more shelves of them, `Ctrl` with the wheel or a pinch do the same, and `Z` steps back until every shelf is in view, where a book chosen, or `Z` again, goes back up to it. A right click on the shelf has all of it in a menu. A book is marked finished when you reach its end, and `M` marks one by hand. Books you put in `~/Books` join the library by themselves. Beside its name: the time you've read today and this week, and the books finished this year.
 
+### Calibre
+
+`C`, or the switch above your books once you've been there, shows your [Calibre](https://calibre-ebook.com) library, and again your own. Its books are read where they are, with Calibre's own titles, authors, series and covers, as covers or a list (`V`), searched and sorted as the library is, from a bar that stays at the window's foot. One joins your own library once you open it, with your place, highlights and notes, and keeps them when Calibre renames its files. Where Calibre has a book in several formats, Omaread opens the EPUB first, then a comic, then the PDF, and goes on in the one you've begun, where your notes are; a book only in formats it can't read, such as MOBI, isn't listed.
+
+Omaread opens the library Calibre does; a right click there chooses another, or goes back to that one. It never writes to Calibre's folder, and Calibre needn't be running. Links in the library are followed, so an author's folder can be on another disk. A database in SQLite's WAL mode is copied to `/tmp` each time it's read, so there must be room for it there.
+
+### Where it's kept
+
 The library lives in `~/.local/state/omaread/library.json`, and covers are kept small in `~/.cache/omaread/covers`. Omaread skips covers for encrypted PDFs. Highlights and notes you choose to keep, including quoted text, are saved in the library.
 
 If Omaread can't read the library file, it warns you and leaves the file alone. The read-only banner stays visible. You can still draft a note and press `Ctrl+Enter` to copy it. Paste it somewhere safe before closing the editor. Restore read access and reopen Omaread to save changes again.
@@ -106,6 +114,7 @@ omaread skill install               # teach coding agents to use these commands
 | `Ctrl`+`Z` | Put back the book just forgotten |
 | `S` `Tab` `/` `V` | Order, which books, search, shelf, covers or a list |
 | `T` | Books, comics or documents only |
+| `C` | The Calibre library, or yours |
 | `L` | On the shelf: how the spines look |
 | `-` `+` `0` `Z` | On the shelf: a shelf more in view, a shelf fewer, the usual, or every shelf |
 | `M` | Mark a book finished, or not |
@@ -122,7 +131,7 @@ omaread skill install               # teach coding agents to use these commands
 
 ## Building
 
-You need Qt 6 (base, declarative, svg, wayland, imageformats), poppler-qt6, libarchive, and CMake, all of which Omarchy already installs. The tests also use `qpdf`.
+You need Qt 6 (base with its SQLite driver, declarative, svg, wayland, imageformats), poppler-qt6, libarchive, and CMake, all of which Omarchy already installs. The tests also use `qpdf`.
 
 ```sh
 bin/build    # cmake into build/

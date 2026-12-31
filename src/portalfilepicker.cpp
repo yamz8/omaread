@@ -142,6 +142,17 @@ void PortalFilePicker::openDocument() {
     requestFile(QStringLiteral("OpenFile"), tr("Open a Book or Document"), options, Action::Open);
 }
 
+void PortalFilePicker::openDirectory() {
+    QVariantMap options;
+    options.insert(QStringLiteral("accept_label"), tr("Open"));
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("multiple"), false);
+    options.insert(QStringLiteral("directory"), true);
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(QDir::homePath()));
+
+    requestFile(QStringLiteral("OpenFile"), tr("Choose a Calibre Library"), options, Action::Directory);
+}
+
 bool PortalFilePicker::connectToRequestPath(const QString &path) {
     m_pendingPath = path;
     return QDBusConnection::sessionBus().connect(
@@ -250,6 +261,8 @@ void PortalFilePicker::handleResponse(uint response, const QVariantMap &results)
     const QUrl url(uris.first());
     if (action == Action::Open)
         emit openSelected(url);
+    else if (action == Action::Directory)
+        emit directorySelected(url);
 }
 
 void PortalFilePicker::clearPending() {
