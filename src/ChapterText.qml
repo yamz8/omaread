@@ -7,7 +7,7 @@ import QtQuick
 TextEdit {
     id: chapter
     readOnly: true
-    selectByMouse: true
+    selectByMouse: !touchSelecting
     persistentSelection: true
     // Never the keyboard's: the keys turn pages.
     activeFocusOnPress: false
@@ -37,6 +37,7 @@ TextEdit {
     onSelectionEndChanged: win.matchSelection(chapter)
     // The end of a selection made with the mouse, or a click on a highlight.
     PointHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.LeftButton
         onPointChanged: if (active) win.dragAcross(chapter, point.scenePosition)
         onActiveChanged: {
@@ -56,6 +57,79 @@ TextEdit {
         cursorShape: chapter.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
         onPointChanged: win.hoverHighlight(point.position)
         onHoveredChanged: if (!hovered) win.hoverHighlight(null)
+    }
+    // Press-and-hold on a word to begin a touch selection, then drag across
+    // lines or paragraphs to extend it; lifting the finger opens the highlight
+    // bar. Quick vertical swipes still turn pages via the DragHandler below.
+    property bool touchSelecting: false
+    property int touchAnchorStart: 0
+    property int touchAnchorEnd: 0
+    property point touchStart: Qt.point(0, 0)
+    property bool touchMoved: false
+    Timer {
+        id: touchHold
+        interval: 350
+        onTriggered: {
+            if (!touchSelect.active)
+                return
+            chapter.touchSelecting = true
+            const pos = chapter.positionAt(touchSelect.point.position.x, touchSelect.point.position.y)
+            chapter.cursorPosition = pos
+            chapter.selectWord()
+            if (chapter.selectionStart === chapter.selectionEnd && chapter.length > 0) {
+                const start = Math.min(pos, chapter.length - 1)
+                chapter.select(start, start + 1)
+            }
+            chapter.touchAnchorStart = chapter.selectionStart
+            chapter.touchAnchorEnd = chapter.selectionEnd
+        }
+    }
+    PointHandler {
+        id: touchSelect
+        acceptedDevices: PointerDevice.TouchScreen
+        onActiveChanged: {
+            if (active) {
+                chapter.touchSelecting = false
+                chapter.touchMoved = false
+                chapter.touchStart = point.position
+                touchHold.restart()
+                return
+            }
+            touchHold.stop()
+            if (chapter.touchSelecting) {
+                chapter.touchSelecting = false
+                win.endDrag()
+                if (chapter.selectedText.trim() !== "" && !win.chosenLink && !win.finding)
+                    win.showSelectionBar(-1)
+            } else if (!chapter.touchMoved && chapter.hoveredLink === "") {
+                const at = backend.highlightAt(chapter.positionAt(point.position.x, point.position.y))
+                if (at >= 0) {
+                    chapter.deselect()
+                    win.showSelectionBar(at)
+                } else if (chapter.selectedText !== "") {
+                    chapter.deselect()
+                }
+            }
+        }
+        onPointChanged: {
+            if (!active)
+                return
+            if (!chapter.touchSelecting) {
+                if (Math.hypot(point.position.x - chapter.touchStart.x, point.position.y - chapter.touchStart.y) > 16) {
+                    chapter.touchMoved = true
+                    touchHold.stop()
+                }
+                return
+            }
+            const pos = chapter.positionAt(point.position.x, point.position.y)
+            if (pos < chapter.touchAnchorStart)
+                chapter.select(pos, chapter.touchAnchorEnd)
+            else if (pos > chapter.touchAnchorEnd)
+                chapter.select(chapter.touchAnchorStart, pos)
+            else
+                chapter.select(chapter.touchAnchorStart, chapter.touchAnchorEnd)
+            win.dragAcross(chapter, point.scenePosition)
+        }
     }
     onLinkActivated: link => win.openLink(link)
     onLinkHovered: link => win.hoverLink(link)

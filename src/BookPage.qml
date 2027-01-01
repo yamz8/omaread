@@ -31,8 +31,12 @@ Item {
     // A drag ended with an area marked, or a click landed on a highlight.
     signal selectionMade(rect area)
     signal highlightClicked(int index)
+    // A swipe up or down, to turn the page forward or back.
+    signal swipeTurned(bool forward)
     // The highlights' colors, by name, as the window paints them.
     property var highlightColors: ({})
+    // True while a finger is long-press dragging a selection box.
+    property bool touchSelecting: false
 
     function clearSelection() { selected = Qt.rect(0, 0, 0, 0) }
 
@@ -64,18 +68,38 @@ Item {
             fillMode: Image.PreserveAspectFit
         }
 
-        // Dragging marks words to copy; a plain click lets go of them.
+        // Dragging marks words to copy; a plain click lets go of them. It
+        // lets a finger's swipe be stolen from it below, so the mouse's
+        // drag is still its own: the swipe handler takes only touch.
+        function tapAt(px, py) {
+            const x = px / full.width, y = py / full.height
+            const link = backend.links.find(l => l.page === sheet.page && x >= l.x && x <= l.x + l.width
+                                                 && y >= l.y && y <= l.y + l.height)
+            if (link) {
+                sheet.follow(link.target, link.url)
+                return
+            }
+            const at = backend.pageHighlightAt(sheet.page, x, y)
+            if (at >= 0)
+                sheet.highlightClicked(at)
+        }
+
         MouseArea {
             anchors.fill: parent
-            preventStealing: true
             cursorShape: Qt.IBeamCursor
             property point start
             onPressed: mouse => {
+                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                    mouse.accepted = false
+                    return
+                }
                 start = Qt.point(mouse.x, mouse.y)
                 sheet.clearSelection()
                 sheet.selectionStarted()
             }
             onReleased: mouse => {
+                if (mouse.source !== Qt.MouseEventNotSynthesized)
+                    return
                 if (sheet.hasSelection) {
                     sheet.selectionMade(sheet.selected)
                     return
@@ -83,22 +107,115 @@ Item {
                 // A click, not a drag: on a link it follows it. The links take
                 // no presses of their own, so a drag can begin on one, as
                 // across the lines of a contents page.
-                const x = mouse.x / full.width, y = mouse.y / full.height
-                const link = backend.links.find(l => l.page === sheet.page && x >= l.x && x <= l.x + l.width
-                                                     && y >= l.y && y <= l.y + l.height)
-                if (link) {
-                    sheet.follow(link.target, link.url)
-                    return
-                }
-                const at = backend.pageHighlightAt(sheet.page, x, y)
-                if (at >= 0)
-                    sheet.highlightClicked(at)
+                full.tapAt(mouse.x, mouse.y)
             }
             onPositionChanged: mouse => {
+                if (mouse.source !== Qt.MouseEventNotSynthesized)
+                    return
                 const x = Math.max(0, Math.min(start.x, mouse.x)), y = Math.max(0, Math.min(start.y, mouse.y))
                 const right = Math.min(width, Math.max(start.x, mouse.x)), bottom = Math.min(height, Math.max(start.y, mouse.y))
                 if (right - x > 3 && bottom - y > 3)
                     sheet.selected = Qt.rect(x / width, y / height, (right - x) / width, (bottom - y) / height)
+            }
+        }
+
+        // Press-and-hold on a paged book begins a rectangular touch selection;
+        // dragging extends it and lifting opens the highlight bar.
+        Timer {
+            id: pageTouchHold
+            interval: 350
+            onTriggered: {
+                if (!pageTouch.active)
+                    return
+                sheet.touchSelecting = true
+                sheet.selectionStarted()
+                const cx = pageTouch.start.x, cy = pageTouch.start.y
+                const x = Math.max(0, cx - 28), y = Math.max(0, cy - 12)
+                const right = Math.min(full.width, cx + 28), bottom = Math.min(full.height, cy + 12)
+                if (right - x > 3 && bottom - y > 3)
+                    sheet.selected = Qt.rect(x / full.width, y / full.height, (right - x) / full.width, (bottom - y) / full.height)
+            }
+        }
+        PointHandler {
+            id: pageTouch
+            acceptedDevices: PointerDevice.TouchScreen
+            property point start: Qt.point(0, 0)
+            property bool moved: false
+            onActiveChanged: {
+                if (active) {
+                    sheet.touchSelecting = false
+                    moved = false
+                    start = point.position
+                    pageTouchHold.restart()
+                    return
+                }
+                pageTouchHold.stop()
+                if (sheet.touchSelecting) {
+                    sheet.touchSelecting = false
+                    if (sheet.hasSelection)
+                        sheet.selectionMade(sheet.selected)
+                } else if (!moved) {
+                    sheet.clearSelection()
+                    full.tapAt(point.position.x, point.position.y)
+                }
+            }
+            onPointChanged: {
+                if (!active)
+                    return
+                if (!sheet.touchSelecting) {
+                    if (Math.hypot(point.position.x - start.x, point.position.y - start.y) > 16) {
+                        moved = true
+                        pageTouchHold.stop()
+                    }
+                    return
+                }
+                const x = Math.max(0, Math.min(start.x, point.position.x))
+                const y = Math.max(0, Math.min(start.y, point.position.y))
+                const right = Math.min(full.width, Math.max(start.x, point.position.x))
+                const bottom = Math.min(full.height, Math.max(start.y, point.position.y))
+                if (right - x > 3 && bottom - y > 3)
+                    sheet.selected = Qt.rect(x / full.width, y / full.height, (right - x) / full.width, (bottom - y) / full.height)
+            }
+        }
+
+        // A finger's swipe, as in ChapterText: it takes the point from the
+        // area dragged above, and the invisible item is its target so it
+        // can take the point at all. Taking it lets go of any words the
+        // drag had marked, so a swipe never leaves a selection behind.
+        Item {
+            id: pageSwipeGrab
+            visible: false
+            width: 1
+            height: 1
+        }
+        DragHandler {
+            target: pageSwipeGrab
+            acceptedDevices: PointerDevice.TouchScreen
+            grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.ApproachWithinBounds
+            enabled: !sheet.touchSelecting
+            property bool turned: false
+            onActiveChanged: {
+                if (active) {
+                    turned = false
+                    sheet.clearSelection()
+                } else {
+                    pageSwipeGrab.x = 0
+                    pageSwipeGrab.y = 0
+                }
+            }
+            onTranslationChanged: {
+                if (!active || turned)
+                    return
+                // The handler's own translation, not the centroid's place:
+                // the target moving with the swipe leaves the centroid's
+                // scene position behind by half of it.
+                if (translation.y <= -80) {
+                    turned = true
+                    sheet.swipeTurned(true)
+                } else if (translation.y >= 80) {
+                    turned = true
+                    sheet.swipeTurned(false)
+                }
             }
         }
 

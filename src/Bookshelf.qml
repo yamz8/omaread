@@ -30,6 +30,9 @@ Flickable {
     property int currentIndex: 0
     // The book held out to look at, or -1.
     property int peeking: -1
+    // True when peeking was opened by a touch tap (stays out after lift).
+    property bool touchPeek: false
+    onPeekingChanged: if (peeking < 0) touchPeek = false
     // Keep the cover out and the room behind it shaded until the reader
     // takes over, even if Space is released while the spine is being grabbed.
     property bool takingPreview: false
@@ -529,7 +532,7 @@ Flickable {
     }
     // Dragged or flicked: on to the shelf it was going toward.
     property real dragFrom: 0
-    onMovementStarted: { glide.stop(); dragFrom = contentY }
+    onMovementStarted: { glide.stop(); dragFrom = contentY; if (peeking >= 0) peeking = -1 }
     onMovementEnded: {
         if (!fullBleed)
             return
@@ -786,6 +789,26 @@ Flickable {
         visible: opacity > 0
         opacity: shelf.peeking >= 0 || shelf.takingPreview ? 0.36 * shelf.shade : 0
         Behavior on opacity { enabled: shelf.moves; NumberAnimation { duration: 210; easing.type: Easing.OutCubic } }
+        // Tapping or swiping the shaded backdrop puts a touch-peeked book back.
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            enabled: shelf.peeking >= 0
+            onTapped: shelf.peeking = -1
+        }
+        Item {
+            id: shadeDismissGrab
+            visible: false
+            width: 1
+            height: 1
+        }
+        DragHandler {
+            target: shadeDismissGrab
+            acceptedDevices: PointerDevice.TouchScreen
+            grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.ApproachWithinBounds
+            enabled: shelf.peeking >= 0
+            onActiveChanged: if (!active) { shadeDismissGrab.x = 0; shadeDismissGrab.y = 0 }
+            onTranslationChanged: if (active && Math.hypot(translation.x, translation.y) >= 48) shelf.peeking = -1
+        }
     }
 
     // The books by count, each reading its own entry: the library's list
@@ -1248,6 +1271,10 @@ Flickable {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 pressAndHoldInterval: 300
                 onClicked: mouse => {
+                    // Touch taps go through touchHit below (tap to preview cover,
+                    // tap cover again to open); mouse clicks open directly.
+                    if (mouse.source !== Qt.MouseEventNotSynthesized)
+                        return
                     // Not while the case grows or shrinks: the book under
                     // the pointer then isn't the one that was clicked for,
                     // as a double click's second finds.
@@ -1262,13 +1289,66 @@ Flickable {
                     }
                 }
                 onPressAndHold: mouse => {
+                    if (mouse.source !== Qt.MouseEventNotSynthesized)
+                        return
                     if (mouse.button !== Qt.LeftButton)
                         return
                     shelf.currentIndex = slot.index
+                    shelf.touchPeek = false
                     shelf.peeking = slot.index
                 }
-                onReleased: if (shelf.peeking === slot.index) shelf.peeking = -1
-                onCanceled: if (shelf.peeking === slot.index) shelf.peeking = -1
+                onReleased: if (shelf.peeking === slot.index && !shelf.touchPeek) shelf.peeking = -1
+                onCanceled: if (shelf.peeking === slot.index && !shelf.touchPeek) shelf.peeking = -1
+            }
+
+            // Touch hit target spanning both the spine and the turned-out front
+            // cover: first tap brings the cover out, tapping the shown cover
+            // opens the book, and swiping away puts it back on the shelf.
+            Item {
+                id: touchHit
+                x: box.x
+                y: Math.min(0, box.y)
+                width: box.width
+                height: slot.height - Math.min(0, box.y)
+                TapHandler {
+                    acceptedDevices: PointerDevice.TouchScreen
+                    longPressThreshold: 0.45
+                    property bool menuOpened: false
+                    onPressedChanged: if (pressed) menuOpened = false
+                    onLongPressed: {
+                        if (shelf.resizingBooks)
+                            return
+                        menuOpened = true
+                        shelf.currentIndex = slot.index
+                        const at = touchHit.mapToItem(shelf, point.position.x, point.position.y)
+                        shelf.menuAsked(slot.index, at.x, at.y)
+                    }
+                    onTapped: {
+                        if (shelf.resizingBooks || menuOpened)
+                            return
+                        shelf.currentIndex = slot.index
+                        if (shelf.peeking === slot.index) {
+                            shelf.activated()
+                        } else {
+                            shelf.touchPeek = true
+                            shelf.peeking = slot.index
+                        }
+                    }
+                }
+                Item {
+                    id: coverDismissGrab
+                    visible: false
+                    width: 1
+                    height: 1
+                }
+                DragHandler {
+                    target: coverDismissGrab
+                    acceptedDevices: PointerDevice.TouchScreen
+                    grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.ApproachWithinBounds
+                    enabled: shelf.peeking === slot.index
+                    onActiveChanged: if (!active) { coverDismissGrab.x = 0; coverDismissGrab.y = 0 }
+                    onTranslationChanged: if (active && Math.hypot(translation.x, translation.y) >= 48) shelf.peeking = -1
+                }
             }
         }
     }

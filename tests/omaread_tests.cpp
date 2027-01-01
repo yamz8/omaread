@@ -96,6 +96,42 @@ void swipe(QQuickWindow *window, QPointF at, int steps, int pixels) {
     sendScroll(window, at, 0, 0, Qt::ScrollEnd);
 }
 
+// A finger's swipe on a touchscreen, as the device sends it: pressed, moved in
+// steps, and released. The device must be a touchscreen for the handlers that
+// take only PointerDevice.TouchScreen to see it.
+void touchSwipe(QQuickWindow *window, QPointingDevice *device, QPointF from, QPointF to) {
+    QTest::QTouchEventSequence touch = QTest::touchEvent(window, device);
+    touch.press(1, from.toPoint()).commit();
+    const int steps = 4;
+    for (int i = 1; i <= steps; ++i) {
+        touch.move(1, (from + (to - from) * (qreal(i) / steps)).toPoint()).commit();
+        QTest::qWait(8);
+    }
+    touch.release(1, to.toPoint()).commit();
+}
+
+// A finger's tap: pressed and released at one point, with no movement.
+void touchTap(QQuickWindow *window, QPointingDevice *device, QPointF at) {
+    QTest::QTouchEventSequence touch = QTest::touchEvent(window, device);
+    touch.press(1, at.toPoint()).commit();
+    QTest::qWait(8);
+    touch.release(1, at.toPoint()).commit();
+}
+
+// A finger pressed still long enough to enter selection mode, then dragged to
+// another point and lifted.
+void touchHoldDrag(QQuickWindow *window, QPointingDevice *device, QPointF from, QPointF to, int holdMs = 420) {
+    QTest::QTouchEventSequence touch = QTest::touchEvent(window, device);
+    touch.press(1, from.toPoint()).commit();
+    QTest::qWait(holdMs);
+    const int steps = 4;
+    for (int i = 1; i <= steps; ++i) {
+        touch.move(1, (from + (to - from) * (qreal(i) / steps)).toPoint()).commit();
+        QTest::qWait(8);
+    }
+    touch.release(1, to.toPoint()).commit();
+}
+
 // A hyprctl that answers with response.json beside it and counts its calls.
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
@@ -3341,6 +3377,19 @@ private slots:
         QTRY_COMPARE(view->property("contentY").toDouble(), tops[3].toDouble());
         QTest::qWait(300);
         QCOMPARE(view->property("contentY").toDouble(), tops[3].toDouble());
+        // So does a finger's swipe on a touchscreen: up a page forward, down
+        // back, the touchpad's swipe having sent no wheel of its own.
+        {
+            QScopedPointer<QPointingDevice> touchscreen(
+                QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen,
+                                         QInputDevice::Capability::Position | QInputDevice::Capability::Area));
+            touchSwipe(window, touchscreen.data(), middle, middle + QPointF(0, -160));
+            QTRY_COMPARE(view->property("contentY").toDouble(), tops[4].toDouble());
+            QTest::qWait(200);
+            QCOMPARE(view->property("contentY").toDouble(), tops[4].toDouble());
+            touchSwipe(window, touchscreen.data(), middle, middle + QPointF(0, 110));
+            QTRY_COMPARE(view->property("contentY").toDouble(), tops[3].toDouble());
+        }
         // Back from a chapter's first page is the last page of the one before.
         QTest::keyClick(window, Qt::Key_End);
         QTRY_COMPARE(backend.section(), 1);
@@ -4634,6 +4683,185 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, onPage(0.5, 0.25));
         QTRY_VERIFY(bar->property("visible").toBool());
         QCOMPARE(bar->property("highlight").toInt(), 0);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowTurnsPagedBooksByTouchSwipe() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.setTransition("none");
+        backend.openFile(writePdf(files.path(), 2));
+        QTRY_VERIFY(backend.paged());
+        QTRY_COMPARE(backend.section(), 0);
+        QTRY_VERIFY(item(window->contentItem(), "pageImage")->property("status").toInt() == 1);
+        QScopedPointer<QPointingDevice> touchscreen(
+            QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen,
+                                     QInputDevice::Capability::Position | QInputDevice::Capability::Area));
+        const QPointF middle(window->width() / 2.0, window->height() / 2.0);
+        // A finger's swipe up turns to the next page, and down turns back.
+        touchSwipe(window, touchscreen.data(), middle, middle + QPointF(0, -160));
+        QTRY_COMPARE(backend.section(), 1);
+        touchSwipe(window, touchscreen.data(), middle, middle + QPointF(0, 160));
+        QTRY_COMPARE(backend.section(), 0);
+        // A tap is a click, not a swipe: it leaves the page where it was.
+        touchTap(window, touchscreen.data(), middle);
+        QTest::qWait(150);
+        QCOMPARE(backend.section(), 0);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowShelfTouchPreviewsOpensAndDismisses() {
+        QTemporaryDir dir, books;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        writeText(books.filePath("alpha.md"), "# Alpha Book\nFirst line of alpha.\n");
+        writeText(books.filePath("beta.md"), "# Beta Book\nFirst line of beta.\n");
+        backend.setFolders({books.path()});
+        backend.setLibraryView("shelf");
+        backend.setLibrarySort("title");
+        backend.setTransition("none");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        window->resize(900, 700);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        auto *bookshelf = item(window->contentItem(), "bookshelf");
+        QVERIFY(bookshelf);
+        QTRY_COMPARE(bookshelf->property("count").toInt(), 2);
+
+        QQuickItem *slot0 = nullptr;
+        bookshelf->setProperty("currentIndex", 0);
+        QMetaObject::invokeMethod(bookshelf, "currentBook", Q_RETURN_ARG(QQuickItem *, slot0));
+        QVERIFY(slot0);
+        const QPointF spineCenter = slot0->mapToScene(QPointF(slot0->width() / 2.0, slot0->height() / 2.0));
+
+        QScopedPointer<QPointingDevice> touchscreen(
+            QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen,
+                                     QInputDevice::Capability::Position | QInputDevice::Capability::Area));
+
+        // First touch tap brings the cover out without opening the book.
+        touchTap(window, touchscreen.data(), spineCenter);
+        QTRY_COMPARE(bookshelf->property("peeking").toInt(), 0);
+        QVERIFY(!backend.isOpen());
+
+        // Swiping away puts the book back on the shelf.
+        touchSwipe(window, touchscreen.data(), spineCenter, spineCenter + QPointF(120, 0));
+        QTRY_COMPARE(bookshelf->property("peeking").toInt(), -1);
+        QVERIFY(!backend.isOpen());
+
+        // Tapping again shows the cover; tapping the shaded backdrop dismisses it.
+        touchTap(window, touchscreen.data(), spineCenter);
+        QTRY_COMPARE(bookshelf->property("peeking").toInt(), 0);
+        touchTap(window, touchscreen.data(), QPointF(window->width() - 40, window->height() - 40));
+        QTRY_COMPARE(bookshelf->property("peeking").toInt(), -1);
+        QVERIFY(!backend.isOpen());
+
+        // Tapping the spine, then tapping the shown cover again opens the book.
+        touchTap(window, touchscreen.data(), spineCenter);
+        QTRY_COMPARE(bookshelf->property("peeking").toInt(), 0);
+        touchTap(window, touchscreen.data(), spineCenter);
+        QTRY_VERIFY(backend.isOpen());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowHighlightsFlowingAndPagedBooksByTouchHold() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.addImageProvider("omaread", backend.createPageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        window->resize(900, 700);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY(window->property("settled").toBool());
+        backend.setTransition("none");
+
+        QScopedPointer<QPointingDevice> touchscreen(
+            QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen,
+                                     QInputDevice::Capability::Position | QInputDevice::Capability::Area));
+
+        // 1. Flowing book: long-press + drag selects a multi-line passage and opens the highlight bar.
+        QByteArray para;
+        for (int i = 0; i < 60; ++i)
+            para += "The quick brown fox jumps over the lazy dog across many lines of text. ";
+        const QString md = writeText(files.filePath("passage.md"), "# Chapter One\n\n" + para + "\n\n" + para + "\n");
+        backend.openFile(md);
+        QTRY_VERIFY(backend.isOpen());
+        QTRY_VERIFY(!backend.paged());
+        auto *prose = item(window->contentItem(), "prose");
+        auto *selectionBar = window->findChild<QObject *>("selectionBar");
+        QVERIFY(prose);
+        QVERIFY(selectionBar);
+        QTRY_VERIFY(prose->property("length").toInt() > 100);
+
+        const QPointF p1 = prose->mapToScene(QPointF(prose->width() * 0.2, 80));
+        const QPointF p2 = prose->mapToScene(QPointF(prose->width() * 0.75, 190));
+        touchHoldDrag(window, touchscreen.data(), p1, p2);
+        QTRY_VERIFY(prose->property("selectedText").toString().trimmed().size() > 20);
+        QTRY_VERIFY(selectionBar->property("opened").toBool());
+
+        // 2. Paged book (PDF): long-press + drag marks a selection rectangle and opens the bar without turning pages.
+        backend.openFile(writePdf(files.path(), 2));
+        QTRY_VERIFY(backend.paged());
+        QTRY_COMPARE(backend.section(), 0);
+        auto *pageImage = item(window->contentItem(), "pageImage");
+        QVERIFY(pageImage);
+        QTRY_COMPARE(pageImage->property("status").toInt(), 1);
+        const QPointF r1 = pageImage->mapToScene(QPointF(pageImage->width() * 0.25, pageImage->height() * 0.25));
+        const QPointF r2 = pageImage->mapToScene(QPointF(pageImage->width() * 0.65, pageImage->height() * 0.45));
+        touchHoldDrag(window, touchscreen.data(), r1, r2);
+        QTRY_VERIFY(selectionBar->property("opened").toBool());
+        QCOMPARE(backend.section(), 0);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
