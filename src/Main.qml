@@ -94,6 +94,38 @@ ApplicationWindow {
     // printed book's and Kindle's do.
     readonly property real lineHeight: backend.lineSpacing === "compact" ? 1.0 : backend.lineSpacing === "relaxed" ? 1.33 : 1.15
     readonly property int columnChars: backend.columnWidth === "narrow" ? 28 : backend.columnWidth === "wide" ? 42 : 34
+    // Collapsible reading chrome (top bar and footer) toggled by a center touch tap.
+    property bool controlsVisible: true
+    property double lastGestureAt: 0
+    property bool popupClosedThisEvent: false
+    readonly property bool popupOpen: help.opened || skim.visible || passwordDialog.opened || forgetDialog.visible
+                                      || settings.visible || note.visible || selectionBar.visible || noteEditor.visible
+                                      || lookup.visible || contents.visible || notebook.visible || sortMenu.visible
+    onPopupOpenChanged: {
+        if (!popupOpen) {
+            popupClosedThisEvent = true
+            Qt.callLater(function() { popupClosedThisEvent = false })
+        }
+    }
+    function hasPageSelection() {
+        for (let i = 0; i < sheets.count; ++i)
+            if (sheets.itemAt(i) && sheets.itemAt(i).hasSelection)
+                return true
+        return false
+    }
+    function handleReaderTap(x, width) {
+        if (!win.reading || width <= 0)
+            return
+        if (prose.selectedText || facing.selectedText || win.hasPageSelection() || win.chosenLink)
+            return
+        const ratio = x / width
+        if (ratio < 0.30)
+            win.bookRightToLeft ? win.forward() : win.backward()
+        else if (ratio > 0.70)
+            win.bookRightToLeft ? win.backward() : win.forward()
+        else
+            win.controlsVisible = !win.controlsVisible
+    }
 
     // Single-key shortcuts rest while a popup or the search field has the keyboard.
     // The contents and the notebook are dialogs too, keeping the keys their lists use.
@@ -1445,6 +1477,8 @@ ApplicationWindow {
             closeShelfFind()
         else if (!backend.open && far)
             leaveOverview()
+        else if (backend.open && !controlsVisible)
+            controlsVisible = true
         else if (win.visibility === Window.FullScreen)
             win.showNormal()
         else if (backend.open)
@@ -1489,6 +1523,7 @@ ApplicationWindow {
         function onBookChanged() {
             win.restoring = true; win.zoom = 1; win.finding = false; win.screenStarted = Date.now(); Qt.callLater(win.restore)
             // A book opened some other way goes back to its shelf up close.
+            win.controlsVisible = true
             if (backend.open) {
                 win.overview = false
                 shelfSearch.text = ""
@@ -2588,8 +2623,13 @@ ApplicationWindow {
                             // A flowing book's last page is shown whole, the view's height below its start.
                             contentHeight: backend.paged ? spreadRow.height + 2 * spreadRow.margin
                                                          : Math.max(prose.height + 2 * prose.margin, win.lastPageTop + height)
+                            // Only let Flickable grab touch pans when a paged book is zoomed
+                            // or larger than the viewport, so unzoomed PDFs don't fight touch swipes.
+                            readonly property bool pagedPannable: backend.paged && (win.zoom > 1.01
+                                || spreadRow.width + 2 * spreadRow.margin > width + 1
+                                || spreadRow.height + 2 * spreadRow.margin > height + 1)
                             // A flowing book's pages turn rather than scroll.
-                            interactive: backend.paged
+                            interactive: pagedPannable
                             ScrollBar.vertical: ScrollBar { policy: backend.paged ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
                             ScrollBar.horizontal: ScrollBar {}
 
@@ -2656,12 +2696,112 @@ ApplicationWindow {
                             }
                             PinchHandler {
                                 target: null
-                                enabled: backend.paged
+                                enabled: win.reading
+                                grabPermissions: PointerHandler.CanTakeOverFromAnything
                                 property real last: 1
-                                onActiveChanged: last = 1
+                                property real textScaleAnchor: 1
+                                onActiveChanged: {
+                                    last = 1
+                                    textScaleAnchor = 1
+                                    if (!active)
+                                        win.lastGestureAt = Date.now()
+                                }
                                 onActiveScaleChanged: {
-                                    win.zoomAt(activeScale / last, centroid.position.x, centroid.position.y)
-                                    last = activeScale
+                                    win.lastGestureAt = Date.now()
+                                    if (backend.paged) {
+                                        win.zoomAt(activeScale / last, centroid.position.x, centroid.position.y)
+                                        last = activeScale
+                                    } else {
+                                        if (activeScale / textScaleAnchor >= 1.18) {
+                                            win.resize(1)
+                                            textScaleAnchor = activeScale
+                                        } else if (activeScale / textScaleAnchor <= 0.85) {
+                                            win.resize(-1)
+                                            textScaleAnchor = activeScale
+                                        }
+                                    }
+                                }
+                            }
+                            // One-finger horizontal or diagonal swipe on a touchscreen turns the page
+                            // on release. Ignored for mouse/touchpad so dragging selects text, and
+                            // ignored when a paged book is zoomed or pannable so Flickable pans cleanly.
+                            DragHandler {
+                                id: touchSwipe
+                                objectName: "touchSwipe"
+                                target: null
+                                enabled: win.reading && !view.pagedPannable
+                                acceptedDevices: PointerDevice.TouchScreen
+                                minimumPointCount: 1
+                                maximumPointCount: 1
+                                grabPermissions: PointerHandler.CanTakeOverFromAnything
+                                property real dragDx: 0
+                                property real dragDy: 0
+                                onActiveChanged: {
+                                    if (active) {
+                                        dragDx = centroid.position.x - centroid.pressPosition.x
+                                        dragDy = centroid.position.y - centroid.pressPosition.y
+                                        win.lastGestureAt = Date.now()
+                                    } else {
+                                        win.lastGestureAt = Date.now()
+                                        const dx = centroid.position.x - centroid.pressPosition.x
+                                        const dy = centroid.position.y - centroid.pressPosition.y
+                                        const finalDx = (dx !== 0 || dy !== 0) ? dx : dragDx
+                                        const finalDy = (dx !== 0 || dy !== 0) ? dy : dragDy
+                                        if (Math.abs(finalDx) >= 48 && Math.abs(finalDy) <= Math.abs(finalDx) * 2) {
+                                            if (finalDx < 0)
+                                                win.bookRightToLeft ? win.backward() : win.forward()
+                                            else
+                                                win.bookRightToLeft ? win.forward() : win.backward()
+                                        }
+                                        dragDx = 0
+                                        dragDy = 0
+                                    }
+                                }
+                                onCentroidChanged: {
+                                    if (active) {
+                                        dragDx = centroid.position.x - centroid.pressPosition.x
+                                        dragDy = centroid.position.y - centroid.pressPosition.y
+                                    }
+                                }
+                            }
+                            // Touchscreen taps in the page margins turn pages or toggle controls.
+                            TapHandler {
+                                id: readerTap
+                                objectName: "readerTap"
+                                enabled: win.reading
+                                acceptedDevices: PointerDevice.TouchScreen
+                                gesturePolicy: TapHandler.DragThreshold
+                                property double pressedAt: 0
+                                property bool hadPopup: false
+                                onPressedChanged: {
+                                    if (pressed) {
+                                        hadPopup = win.popupOpen || win.popupClosedThisEvent
+                                        pressedAt = Date.now()
+                                    }
+                                }
+                                onTapped: point => {
+                                    if (win.lastGestureAt >= pressedAt || hadPopup || win.popupOpen || win.popupClosedThisEvent
+                                        || (Date.now() - pressedAt) >= 450)
+                                        return
+                                    // Let prose, facing, and paged sheets handle taps on their own content
+                                    // so links, highlights, selection, and touch taps do not double-fire.
+                                    const p = point.position
+                                    if (!backend.paged) {
+                                        const proseTop = prose.y - view.contentY
+                                        if (p.x >= prose.x && p.x <= prose.x + prose.width
+                                            && p.y >= proseTop && p.y <= proseTop + prose.height)
+                                            return
+                                        if (facingPage.visible
+                                            && p.x >= facingPage.x && p.x <= facingPage.x + facingPage.width
+                                            && p.y >= facingPage.y && p.y <= facingPage.y + facingPage.height)
+                                            return
+                                    } else {
+                                        const inSpread = view.mapToItem(spreadRow, p.x, p.y)
+                                        if (inSpread.x >= 0 && inSpread.x <= spreadRow.width
+                                            && inSpread.y >= 0 && inSpread.y <= spreadRow.height)
+                                            return
+                                    }
+                                    win.handleReaderTap(p.x, view.width)
                                 }
                             }
                             // Where the view stood when the place was last taken from
@@ -2735,6 +2875,12 @@ ApplicationWindow {
                                         onHighlightClicked: index => {
                                             const h = backend.highlights[index]
                                             win.showPageSelectionBar(pageSheet, Qt.rect(h.x, h.y, h.width, h.height), index)
+                                        }
+                                        onTapped: (x, y, pressedAt) => {
+                                            if (win.lastGestureAt >= pressedAt)
+                                                return
+                                            const inView = pageSheet.mapToItem(view, x, y)
+                                            win.handleReaderTap(inView.x, view.width)
                                         }
                                         onFollow: (target, url) => { if (target >= 0) { win.markJump(); win.jump(target, 0) } else win.openOutside(url) }
                                         onSelectionStarted: {
@@ -3246,7 +3392,8 @@ ApplicationWindow {
                 // the bottom. Its arrow turns with a right-to-left language.
                 Item {
                     id: backTo
-                    visible: backend.open
+                    objectName: "topControls"
+                    visible: backend.open && win.controlsVisible
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
@@ -3291,8 +3438,9 @@ ApplicationWindow {
 
                 Item {
                     id: statusBar
+                    objectName: "statusBar"
                     // Out of the way of a panel over the bottom of the page.
-                    visible: !settings.visible && !skim.visible
+                    visible: win.controlsVisible && !settings.visible && !skim.visible
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom

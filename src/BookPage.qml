@@ -31,6 +31,7 @@ Item {
     // A drag ended with an area marked, or a click landed on a highlight.
     signal selectionMade(rect area)
     signal highlightClicked(int index)
+    signal tapped(real x, real y, double pressedAt)
     // The highlights' colors, by name, as the window paints them.
     property var highlightColors: ({})
 
@@ -71,6 +72,10 @@ Item {
             cursorShape: Qt.IBeamCursor
             property point start
             onPressed: mouse => {
+                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                    mouse.accepted = false
+                    return
+                }
                 start = Qt.point(mouse.x, mouse.y)
                 sheet.clearSelection()
                 sheet.selectionStarted()
@@ -99,6 +104,47 @@ Item {
                 const right = Math.min(width, Math.max(start.x, mouse.x)), bottom = Math.min(height, Math.max(start.y, mouse.y))
                 if (right - x > 3 && bottom - y > 3)
                     sheet.selected = Qt.rect(x / width, y / height, (right - x) / width, (bottom - y) / height)
+            }
+        }
+
+        // Touch taps on a page follow links, open highlights, clear an active
+        // selection on either page of a spread, or turn pages / toggle controls.
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            gesturePolicy: TapHandler.DragThreshold
+            property bool hadSelection: false
+            property bool hadPopup: false
+            property double pressedAt: 0
+            onPressedChanged: {
+                if (pressed) {
+                    hadSelection = win.hasPageSelection()
+                    hadPopup = win.popupOpen || win.popupClosedThisEvent
+                    pressedAt = Date.now()
+                }
+            }
+            onTapped: point => {
+                if (win.lastGestureAt >= pressedAt || hadPopup || win.popupOpen || win.popupClosedThisEvent
+                    || (Date.now() - pressedAt) >= 450)
+                    return
+                if (hadSelection) {
+                    win.clearSelections()
+                    return
+                }
+                const p = point.position
+                const x = p.x / full.width, y = p.y / full.height
+                const link = backend.links.find(l => l.page === sheet.page && x >= l.x && x <= l.x + l.width
+                                                     && y >= l.y && y <= l.y + l.height)
+                if (link) {
+                    sheet.follow(link.target, link.url)
+                    return
+                }
+                const at = backend.pageHighlightAt(sheet.page, x, y)
+                if (at >= 0) {
+                    sheet.highlightClicked(at)
+                    return
+                }
+                const inSheet = full.mapToItem(sheet, p.x, p.y)
+                sheet.tapped(inSheet.x, inSheet.y, pressedAt)
             }
         }
 
