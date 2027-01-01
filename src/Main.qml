@@ -694,6 +694,7 @@ ApplicationWindow {
         // The title is read first: book is a place in backend.library, which
         // holds another book once this one has gone.
         const title = book.title
+        bookshelf.peeking = -1
         backend.forgetPath(book.path)
         say(qsTr("Removed “%1”").arg(title), () => backend.unforget())
     }
@@ -2575,6 +2576,44 @@ ApplicationWindow {
                             }
                         }
 
+                        // Full-viewport touchscreen page turn for flowing books, so
+                        // swipes in margins or below short pages (cover, TOC, chapter
+                        // endings) still advance rather than missing ChapterText.
+                        Item {
+                            id: flowSwipeGrab
+                            visible: false
+                            width: 1
+                            height: 1
+                        }
+                        DragHandler {
+                            target: flowSwipeGrab
+                            acceptedDevices: PointerDevice.TouchScreen
+                            grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.ApproachWithinBounds
+                            enabled: !backend.paged && !prose.touchSelecting && !facing.touchSelecting
+                            property bool turned: false
+                            onActiveChanged: {
+                                if (active) {
+                                    turned = false
+                                    prose.deselect()
+                                    facing.deselect()
+                                } else {
+                                    flowSwipeGrab.x = 0
+                                    flowSwipeGrab.y = 0
+                                }
+                            }
+                            onTranslationChanged: {
+                                if (!active || turned)
+                                    return
+                                if (translation.y <= -80) {
+                                    turned = true
+                                    win.forward()
+                                } else if (translation.y >= 80) {
+                                    turned = true
+                                    win.backward()
+                                }
+                            }
+                        }
+
                         Flickable {
                             id: view
                             objectName: "view"
@@ -2588,8 +2627,10 @@ ApplicationWindow {
                             // A flowing book's last page is shown whole, the view's height below its start.
                             contentHeight: backend.paged ? spreadRow.height + 2 * spreadRow.margin
                                                          : Math.max(prose.height + 2 * prose.margin, win.lastPageTop + height)
-                            // A flowing book's pages turn rather than scroll.
-                            interactive: backend.paged
+                            // A flowing book's pages turn rather than scroll; pause
+                            // panning on paged books while a finger long-press selects.
+                            property bool touchSelectingPage: false
+                            interactive: backend.paged && !touchSelectingPage
                             ScrollBar.vertical: ScrollBar { policy: backend.paged ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
                             ScrollBar.horizontal: ScrollBar {}
 
@@ -2743,6 +2784,12 @@ ApplicationWindow {
                                                 if (sheets.itemAt(i) && sheets.itemAt(i) !== pageSheet)
                                                     sheets.itemAt(i).clearSelection()
                                         }
+                                        // A finger's swipe up or down turns the page, as
+                                        // the wheel and the keys do; a zoomed or width-fitted
+                                        // page scrolls through instead, and a panel being read
+                                        // moves to the next panel.
+                                        onSwipeTurned: forward => forward ? win.forward() : win.backward()
+                                        onTouchSelectingChanged: view.touchSelectingPage = touchSelecting
                                     }
                                 }
                             }
