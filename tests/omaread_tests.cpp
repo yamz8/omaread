@@ -4090,10 +4090,20 @@ private slots:
         // takes every row up to it, and neither goes to the mark.
         auto *list = item(window->contentItem(), "notebookList");
         QVERIFY(list);
+        // Choosing shows a line below the list, which lays the rows out again:
+        // a row is clicked once it's there and has stopped moving. Drawing the
+        // window lays out what was waiting to be.
         const auto rowAt = [&](int row) {
-            QQuickItem *at = nullptr;
-            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, at), Q_ARG(int, row));
-            return at->mapToScene(at->boundingRect().center()).toPoint();
+            QPointF center(-1, -1);
+            const bool still = QTest::qWaitFor([&] {
+                window->grabWindow();
+                QQuickItem *at = nullptr;
+                QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, at), Q_ARG(int, row));
+                const QPointF last = center;
+                center = at ? at->mapToScene(at->boundingRect().center()) : QPointF(-1, -1);
+                return at && center == last && list->contains(list->mapFromScene(center));
+            });
+            return still ? center.toPoint() : QPoint(-1, -1);
         };
         QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, rowAt(1));
         QCOMPARE(notebook->property("chosen").toList().size(), 1);
